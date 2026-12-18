@@ -1,8 +1,8 @@
 # 🎬 Video Viral Skill (v3) — Flujo Ejecutable de Videos Cortos Verticales
 
-🌐 **Web:** https://josevazques279-del.github.io/video-viral-skill/
+🌐 **Web:** https://josevazques279-del.github.io/video-viral-skill-web/
 
-[![Web](https://img.shields.io/badge/web-GitHub%20Pages-2F6FED)](https://josevazques279-del.github.io/video-viral-skill/)
+[![Web](https://img.shields.io/badge/web-GitHub%20Pages-2F6FED)](https://josevazques279-del.github.io/video-viral-skill-web/)
 
 [![Agent Skill](https://img.shields.io/badge/Agent%20Skill-SKILL.md-blue)](#instalación)
 [![Tests](https://img.shields.io/badge/tests-unittest-brightgreen)](#pruebas-y-verificación)
