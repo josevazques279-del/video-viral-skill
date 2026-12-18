@@ -24,6 +24,13 @@ import wave
 from pathlib import Path
 
 
+def _verify_audio_non_empty(audio_path: Path) -> None:
+    if not audio_path.exists() or audio_path.stat().st_size <= 0:
+        raise RuntimeError(
+            f"El archivo de audio generado no existe o está vacío (0 bytes): {audio_path}"
+        )
+
+
 def synthesize_mock(text: str, audio_out: Path, words_out: Path, wps: float = 2.6) -> None:
     """Genera audio local sintético (sin red) + palabras.json para pruebas."""
     tokens = re.findall(r"\S+", text)
@@ -51,15 +58,13 @@ def synthesize_mock(text: str, audio_out: Path, words_out: Path, wps: float = 2.
     audio_out.parent.mkdir(parents=True, exist_ok=True)
     words_out.parent.mkdir(parents=True, exist_ok=True)
 
-    # Escribir WAV estéreo 48 kHz con tono suave no silencioso
     wav_path = audio_out if audio_out.suffix.lower() == ".wav" else audio_out.with_suffix(".wav")
     frames = bytearray()
     for i in range(n_samples):
         sec = i / sample_rate
         env = 0.08 * (0.5 + 0.5 * math.sin(2 * math.pi * 2.0 * sec))
         val = int(32767 * env * math.sin(2 * math.pi * 220.0 * sec))
-        sample = struct.pack("<hh", val, val)
-        frames.extend(sample)
+        frames.extend(struct.pack("<hh", val, val))
 
     with wave.open(str(wav_path), "wb") as wf:
         wf.setnchannels(2)
@@ -68,9 +73,9 @@ def synthesize_mock(text: str, audio_out: Path, words_out: Path, wps: float = 2.
         wf.writeframes(bytes(frames))
 
     if wav_path != audio_out:
-        # Si el usuario pidió otra extensión en modo mock, avisamos y dejamos WAV junto al destino
         audio_out.write_bytes(wav_path.read_bytes())
 
+    _verify_audio_non_empty(audio_out)
     words_out.write_text(json.dumps(words, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"OK [mock offline]: {audio_out} ({len(words)} palabras, {total_sec:.2f}s -> {words_out})")
 
@@ -116,6 +121,14 @@ async def synthesize_edge_tts(
                         "end": round(start_sec + dur_sec, 3),
                     }
                 )
+
+    _verify_audio_non_empty(audio_out)
+
+    if len(words) == 0:
+        raise RuntimeError(
+            "edge-tts no devolvió marcas de tiempo WordBoundary (0 palabras recibidas). "
+            "Verifica la voz seleccionada, la conectividad o la versión de edge-tts."
+        )
 
     words_out.write_text(json.dumps(words, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"OK [edge-tts nube]: {audio_out} ({len(words)} palabras -> {words_out})")

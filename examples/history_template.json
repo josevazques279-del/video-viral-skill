@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "description": "Plantilla inicial para .video-viral/history.json. Registra cada video aprobado por qc_check.py (verdict: LISTO) para prevenir temas o slugs duplicados.",
+  "entries": [
+    {
+      "id": "VV-001",
+      "date": "2026-01-15T18:00:00Z",
+      "title": "El gusano de 1988 que frenó a internet en horas",
+      "slug": "el-gusano-de-1988-que-freno-a-internet-en-horas",
+      "style": "F",
+      "duration_sec": 18.4,
+      "video_path": "./demo_out/final.mp4"
+    }
+  ]
+}

@@ -10,14 +10,14 @@ Uso:
         --script examples/demo_estilo_f/script.json \
         --words out/words.json \
         --audio out/voice.wav \
-        --out out/final.mp4
+        --out out/final.mp4 \
+        [--font /ruta/a/fuente.ttf]
 """
 
 import argparse
 import json
 import math
 import subprocess
-import sys
 from pathlib import Path
 
 import numpy as np
@@ -36,17 +36,123 @@ ACCENT_YELLOW = (242, 201, 76)  # #F2C94C
 WHITE = (255, 255, 255)
 MUTED_WHITE = (180, 192, 215)
 
+DEFAULT_FONT_CANDIDATES = [
+    # Linux
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+    # macOS
+    "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+    "/Library/Fonts/Arial Bold.ttf",
+    # Windows
+    r"C:\Windows\Fonts\arialbd.ttf",
+    r"C:\Windows\Fonts\segoeuib.ttf",
+]
 
-def load_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
-    candidates = [
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
-    ]
-    for path in candidates:
-        if Path(path).exists():
-            return ImageFont.truetype(path, size)
+
+def resolve_font_path(custom_font: Path | None = None) -> str | None:
+    if custom_font is not None:
+        if not custom_font.exists():
+            raise FileNotFoundError(f"No existe la fuente especificada en --font: {custom_font}")
+        return str(custom_font)
+    for candidate in DEFAULT_FONT_CANDIDATES:
+        if Path(candidate).exists():
+            return candidate
+    return None
+
+
+def load_font(size: int, font_path: str | None = None) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    size = max(10, int(size))
+    if font_path:
+        return ImageFont.truetype(font_path, size)
     return ImageFont.load_default()
+
+
+def wrap_text(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.ImageFont, max_width: int) -> list[str]:
+    """Envuelve texto respetando max_width, incluso si una palabra larga supera el ancho."""
+    words = text.split()
+    if not words:
+        return []
+
+    lines: list[str] = []
+    current = ""
+    for word in words:
+        trial = f"{current} {word}".strip()
+        tw = draw.textbbox((0, 0), trial, font=font)[2]
+        if tw <= max_width:
+            current = trial
+        else:
+            if current:
+                lines.append(current)
+            # Si una sola palabra es más ancha que max_width, partirla por caracteres
+            if draw.textbbox((0, 0), word, font=font)[2] > max_width:
+                chunk = ""
+                for ch in word:
+                    if chunk and draw.textbbox((0, 0), chunk + ch, font=font)[2] > max_width:
+                        lines.append(chunk)
+                        chunk = ch
+                    else:
+                        chunk += ch
+                current = chunk
+            else:
+                current = word
+    if current:
+        lines.append(current)
+    return lines
+
+
+def fit_wrapped_text(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    font_path: str | None,
+    base_size: int,
+    min_size: int,
+    max_width: int,
+    max_height: int,
+    line_spacing: float = 1.22,
+) -> tuple[ImageFont.ImageFont, list[str], int]:
+    """Ajusta tamaño de fuente y saltos de línea hasta que el texto quepa dentro de max_width x max_height."""
+    size = max(min_size, base_size)
+    best_font = load_font(size, font_path)
+    best_lines = wrap_text(draw, text, best_font, max_width)
+    line_h = max(12, int(size * line_spacing))
+
+    while size >= min_size:
+        font = load_font(size, font_path)
+        lines = wrap_text(draw, text, font, max_width)
+        line_h = max(12, int(size * line_spacing))
+        total_h = len(lines) * line_h
+        max_w_seen = max((draw.textbbox((0, 0), ln, font=font)[2] for ln in lines), default=0)
+        if total_h <= max_height and max_w_seen <= max_width:
+            return font, lines, line_h
+        best_font, best_lines = font, lines
+        if font_path is None:
+            break
+        size -= 2
+
+    # Si aún excede max_height al tamaño mínimo, truncar última línea con "…"
+    max_lines = max(1, max_height // max(1, line_h))
+    if len(best_lines) > max_lines:
+        best_lines = best_lines[:max_lines]
+        last = best_lines[-1]
+        while len(last) > 1 and draw.textbbox((0, 0), last + "…", font=best_font)[2] > max_width:
+            last = last[:-1]
+        best_lines[-1] = last.rstrip() + "…"
+    return best_font, best_lines, line_h
+
+
+def draw_centered_lines(
+    draw: ImageDraw.ImageDraw,
+    lines: list[str],
+    font: ImageFont.ImageFont,
+    cx: int,
+    top_y: int,
+    line_h: int,
+    fill: tuple[int, int, int],
+) -> None:
+    for idx, line in enumerate(lines):
+        bbox = draw.textbbox((0, 0), line, font=font)
+        tw = bbox[2] - bbox[0]
+        draw.text((cx - tw // 2, top_y + idx * line_h), line, fill=fill, font=font)
 
 
 def make_gradient(width: int, height: int, top_rgb: tuple[int, int, int], bot_rgb: tuple[int, int, int]) -> Image.Image:
@@ -101,7 +207,7 @@ def draw_blue_editor_box(draw: ImageDraw.ImageDraw, x0: int, y0: int, x1: int, y
     """Dibuja la caja azul de selección (#2F6FED) con 8 manijas blancas y círculo de rotación."""
     pad = int(10 * scale)
     bx0, by0, bx1, by1 = x0 - pad, y0 - pad, x1 + pad, y1 + pad
-    draw.rectangle([bx0, by0, bx1, by1], fill=(47, 111, 237), outline=(140, 185, 255), width=max(2, int(3 * scale)))
+    draw.rectangle([bx0, by0, bx1, by1], fill=BLUE_BOX, outline=(140, 185, 255), width=max(2, int(3 * scale)))
 
     hs = max(4, int(7 * scale))
     mx = (bx0 + bx1) // 2
@@ -114,7 +220,6 @@ def draw_blue_editor_box(draw: ImageDraw.ImageDraw, x0: int, y0: int, x1: int, y
     for hx, hy in handles:
         draw.rectangle([hx - hs, hy - hs, hx + hs, hy + hs], fill=WHITE, outline=BLUE_BOX, width=max(1, int(2 * scale)))
 
-    # Tallo y círculo de rotación superior
     stem = int(22 * scale)
     r = max(4, int(7 * scale))
     draw.line([(mx, by0), (mx, by0 - stem)], fill=WHITE, width=max(2, int(3 * scale)))
@@ -129,22 +234,19 @@ def draw_scene_card(
     width: int,
     height: int,
     scale: float,
-    font_title: ImageFont.ImageFont,
-    font_body: ImageFont.ImageFont,
-    font_small: ImageFont.ImageFont,
+    font_path: str | None,
 ) -> None:
-    """Dibuja una tarjeta 2D flat limpia y animada en el 60% inferior del frame."""
+    """Dibuja una tarjeta 2D flat limpia y animada con auto-ajuste de textos largos."""
     margin_x = int(84 * scale)
     card_top = int(height * 0.36)
     card_bot = int(height * 0.86)
-    card_w = width - 2 * margin_x
 
-    # Efecto push-in sutil
     grow = int(14 * scale * progress)
-    x0 = margin_x - grow // 2
+    x0 = max(int(24 * scale), margin_x - grow // 2)
     y0 = card_top - grow // 2
-    x1 = width - margin_x + grow // 2
+    x1 = min(width - int(24 * scale), width - margin_x + grow // 2)
     y1 = card_bot + grow // 2
+    inner_w = max(80, (x1 - x0) - int(96 * scale))
 
     radius = int(32 * scale)
     draw.rounded_rectangle(
@@ -155,82 +257,142 @@ def draw_scene_card(
         width=max(2, int(4 * scale)),
     )
 
-    # Barra superior de tarjeta
     bar_h = int(68 * scale)
     draw.rounded_rectangle([x0, y0, x1, y0 + bar_h], radius=radius, fill=(30, 41, 59))
     draw.rectangle([x0, y0 + bar_h // 2, x1, y0 + bar_h], fill=(30, 41, 59))
 
-    # Puntos tipo ventana
     dot_r = max(5, int(10 * scale))
     dot_y = y0 + bar_h // 2
     for idx_d, color in enumerate([(239, 68, 68), (245, 158, 11), (34, 197, 94)]):
         dx = x0 + int((34 + idx_d * 34) * scale)
         draw.ellipse([dx - dot_r, dot_y - dot_r, dx + dot_r, dot_y + dot_r], fill=color)
 
+    font_small = load_font(max(12, int(26 * scale)), font_path)
     badge = f"ESCENA {scene_idx + 1}"
-    draw.text((x1 - int(220 * scale), y0 + int(18 * scale)), badge, fill=ACCENT_YELLOW, font=font_small)
+    bb = draw.textbbox((0, 0), badge, font=font_small)
+    draw.text((x1 - (bb[2] - bb[0]) - int(32 * scale), y0 + int(18 * scale)), badge, fill=ACCENT_YELLOW, font=font_small)
 
-    # Contenido visual principal según prop_type
-    prop = scene.get("prop_type", "card")
     cx = (x0 + x1) // 2
-    cy = (y0 + bar_h + y1) // 2
 
+    # Título con wrap + auto-reducción
     title_text = scene.get("card_title", f"Escena {scene_idx + 1}")
-    bbox = draw.textbbox((0, 0), title_text, font=font_title)
-    tw = bbox[2] - bbox[0]
-    draw.text((cx - tw // 2, y0 + bar_h + int(56 * scale)), title_text, fill=WHITE, font=font_title)
+    title_top = y0 + bar_h + int(34 * scale)
+    title_max_h = int(140 * scale)
+    font_title, title_lines, title_lh = fit_wrapped_text(
+        draw,
+        title_text,
+        font_path,
+        base_size=max(16, int(46 * scale)),
+        min_size=max(12, int(24 * scale)),
+        max_width=inner_w,
+        max_height=title_max_h,
+    )
+    draw_centered_lines(draw, title_lines, font_title, cx, title_top, title_lh, WHITE)
 
-    # Ilustración geométrica 2D flat
+    body_top = title_top + len(title_lines) * title_lh + int(28 * scale)
+    footer_h = int(84 * scale) if scene.get("source_label") else int(36 * scale)
+    body_bot = y1 - footer_h
+    body_h = max(int(140 * scale), body_bot - body_top)
+    cy = body_top + body_h // 2
+
+    prop = scene.get("prop_type", "card")
+
     if prop == "red_x":
-        box_w = int(card_w * 0.62)
-        box_h = int(220 * scale)
+        box_w = int((x1 - x0) * 0.84)
+        box_h = min(int(260 * scale), body_h - int(20 * scale))
+        bx0, by0 = cx - box_w // 2, cy - box_h // 2
+        bx1, by1 = cx + box_w // 2, cy + box_h // 2
         draw.rounded_rectangle(
-            [cx - box_w // 2, cy - box_h // 2, cx + box_w // 2, cy + box_h // 2],
+            [bx0, by0, bx1, by1],
             radius=int(20 * scale),
             fill=(51, 65, 85),
             outline=(148, 163, 184),
             width=max(2, int(3 * scale)),
         )
         sub = scene.get("card_subtitle", "SIN VERIFICAR")
-        sb = draw.textbbox((0, 0), sub, font=font_body)
-        draw.text((cx - (sb[2] - sb[0]) // 2, cy - (sb[3] - sb[1]) // 2), sub, fill=WHITE, font=font_body)
-        # X roja animada
-        arm = int(130 * scale * min(1.0, progress * 2.2 + 0.25))
-        w_x = max(8, int(22 * scale))
+        f_sub, sub_lines, sub_lh = fit_wrapped_text(
+            draw,
+            sub,
+            font_path,
+            base_size=max(14, int(34 * scale)),
+            min_size=max(11, int(20 * scale)),
+            max_width=box_w - int(48 * scale),
+            max_height=box_h - int(36 * scale),
+        )
+        sub_y = cy - (len(sub_lines) * sub_lh) // 2
+        draw_centered_lines(draw, sub_lines, f_sub, cx, sub_y, sub_lh, WHITE)
+
+        arm = int(min(box_w, box_h) * 0.42 * min(1.0, progress * 2.2 + 0.25))
+        w_x = max(6, int(20 * scale))
         draw.line([(cx - arm, cy - arm), (cx + arm, cy + arm)], fill=RED_X, width=w_x)
         draw.line([(cx + arm, cy - arm), (cx - arm, cy + arm)], fill=RED_X, width=w_x)
+
     elif prop == "checklist":
-        items = scene.get("card_bullets", ["Resolución 1080x1920", "30 fps H.264 / AAC", "Audio normalizado"])
-        start_y = cy - int(110 * scale)
-        for i, item in enumerate(items[:4]):
-            iy = start_y + int(i * 78 * scale)
-            check_x = x0 + int(76 * scale)
-            r = max(10, int(18 * scale))
+        items = scene.get("card_bullets", ["Resolución 1080x1920", "30 fps H.264 / AAC", "Audio normalizado"])[:4]
+        slot_h = max(int(48 * scale), body_h // max(1, len(items)))
+        check_x = x0 + int(68 * scale)
+        text_x = check_x + int(38 * scale)
+        avail_w = max(80, x1 - text_x - int(40 * scale))
+        r = max(8, int(15 * scale))
+
+        for i, item in enumerate(items):
+            row_top = body_top + i * slot_h
+            f_bul, bul_lines, bul_lh = fit_wrapped_text(
+                draw,
+                str(item),
+                font_path,
+                base_size=max(13, int(32 * scale)),
+                min_size=max(10, int(18 * scale)),
+                max_width=avail_w,
+                max_height=max(24, slot_h - int(12 * scale)),
+            )
+            block_h = len(bul_lines) * bul_lh
+            text_y = row_top + max(0, (slot_h - block_h) // 2)
+            cy_dot = text_y + bul_lh // 2
             done = progress >= (i * 0.2)
             col = (34, 197, 94) if done else (100, 116, 139)
-            draw.ellipse([check_x - r, iy - r, check_x + r, iy + r], fill=col)
-            draw.text((check_x + int(36 * scale), iy - int(18 * scale)), item, fill=WHITE, font=font_body)
+            draw.ellipse([check_x - r, cy_dot - r, check_x + r, cy_dot + r], fill=col)
+            for li, ln in enumerate(bul_lines):
+                draw.text((text_x, text_y + li * bul_lh), ln, fill=WHITE, font=f_bul)
+
     else:
-        # Tarjeta de terminal / dato clave
         sub = scene.get("card_subtitle", "")
-        box_w = int(card_w * 0.84)
-        box_h = int(190 * scale)
+        box_w = int((x1 - x0) * 0.88)
+        box_h = min(int(260 * scale), body_h - int(20 * scale))
+        bx0, by0 = cx - box_w // 2, cy - box_h // 2
+        bx1, by1 = cx + box_w // 2, cy + box_h // 2
         draw.rounded_rectangle(
-            [cx - box_w // 2, cy - box_h // 2, cx + box_w // 2, cy + box_h // 2],
+            [bx0, by0, bx1, by1],
             radius=int(20 * scale),
             fill=(2, 6, 23),
             outline=BLUE_BOX,
             width=max(2, int(4 * scale)),
         )
-        sb = draw.textbbox((0, 0), sub, font=font_body)
-        draw.text((cx - (sb[2] - sb[0]) // 2, cy - (sb[3] - sb[1]) // 2), sub, fill=ACCENT_YELLOW, font=font_body)
+        f_sub, sub_lines, sub_lh = fit_wrapped_text(
+            draw,
+            sub,
+            font_path,
+            base_size=max(14, int(34 * scale)),
+            min_size=max(11, int(20 * scale)),
+            max_width=box_w - int(48 * scale),
+            max_height=box_h - int(36 * scale),
+        )
+        sub_y = cy - (len(sub_lines) * sub_lh) // 2
+        draw_centered_lines(draw, sub_lines, f_sub, cx, sub_y, sub_lh, ACCENT_YELLOW)
 
-    # Fuente verificada en el pie de tarjeta (si aplica)
     source = scene.get("source_label", "")
     if source:
         src_txt = f"Fuente: {source}"
-        sb = draw.textbbox((0, 0), src_txt, font=font_small)
-        draw.text((cx - (sb[2] - sb[0]) // 2, y1 - int(66 * scale)), src_txt, fill=MUTED_WHITE, font=font_small)
+        f_src, src_lines, src_lh = fit_wrapped_text(
+            draw,
+            src_txt,
+            font_path,
+            base_size=max(11, int(24 * scale)),
+            min_size=max(10, int(16 * scale)),
+            max_width=inner_w,
+            max_height=int(56 * scale),
+        )
+        draw_centered_lines(draw, src_lines, f_src, cx, y1 - int(62 * scale), src_lh, MUTED_WHITE)
 
 
 def draw_karaoke_caption(
@@ -243,7 +405,7 @@ def draw_karaoke_caption(
     scale: float,
     font_cap: ImageFont.ImageFont,
 ) -> None:
-    """Dibuja captions karaoke centrados arriba (~18–28%) con flex-wrap y caja azul #2F6FED."""
+    """Dibuja captions karaoke centrados arriba (~14–28%) con flex-wrap y caja azul #2F6FED."""
     words = card["words"]
     if not words:
         return
@@ -251,7 +413,6 @@ def draw_karaoke_caption(
     max_line_w = int(width * 0.84)
     space_w = int(18 * scale)
 
-    # Envolver en 1–2 líneas
     lines: list[list[dict]] = [[]]
     cur_w = 0
     for w in words:
@@ -285,7 +446,6 @@ def draw_karaoke_caption(
                 draw_blue_editor_box(draw, x, y, x + ww, y + wh + int(8 * scale), scale)
 
             color = WHITE if spoken else MUTED_WHITE
-            # Sombra sutil para contraste
             draw.text((x + 2, y + 2), w["word"], fill=(10, 14, 28), font=font_cap)
             draw.text((x, y), w["word"], fill=color, font=font_cap)
             x += ww + space_w
@@ -311,6 +471,7 @@ def render_video(
     width: int = 1080,
     height: int = 1920,
     fps: int = 30,
+    custom_font: Path | None = None,
 ) -> None:
     script = json.loads(script_path.read_text(encoding="utf-8"))
     words = json.loads(words_path.read_text(encoding="utf-8"))
@@ -321,12 +482,9 @@ def render_video(
     cards = build_caption_cards(words, max_words=4)
     scale = width / 1080.0
 
-    font_cap = load_font(max(18, int(62 * scale)))
-    font_title = load_font(max(16, int(48 * scale)))
-    font_body = load_font(max(14, int(34 * scale)))
-    font_small = load_font(max(12, int(26 * scale)))
+    font_path = resolve_font_path(custom_font)
+    font_cap = load_font(max(18, int(62 * scale)), font_path)
 
-    # Pre-generar fondos degradados por paleta
     bg_cache = [make_gradient(width, height, p[0], p[1]) for p in PALETTES]
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -359,7 +517,6 @@ def render_video(
         for f_idx in range(total_frames):
             t = f_idx / fps
 
-            # Escena actual
             scene_idx = 0
             scene = scenes[0]
             for idx, sc in enumerate(scenes):
@@ -377,13 +534,8 @@ def render_video(
             img = bg_cache[scene_idx % len(bg_cache)].copy()
             draw = ImageDraw.Draw(img)
 
-            # Tarjeta 2D flat inferior
-            draw_scene_card(
-                draw, scene, scene_idx, progress, width, height, scale,
-                font_title, font_body, font_small,
-            )
+            draw_scene_card(draw, scene, scene_idx, progress, width, height, scale, font_path)
 
-            # Caption karaoke superior
             active_card = None
             for c in cards:
                 if c["start"] - 0.12 <= t <= c["end"] + 0.25:
@@ -417,6 +569,7 @@ def main() -> int:
     parser.add_argument("--width", type=int, default=1080)
     parser.add_argument("--height", type=int, default=1920)
     parser.add_argument("--fps", type=int, default=30)
+    parser.add_argument("--font", type=Path, default=None, help="Ruta opcional a archivo .ttf/.otf")
     args = parser.parse_args()
 
     render_video(
@@ -427,6 +580,7 @@ def main() -> int:
         width=args.width,
         height=args.height,
         fps=args.fps,
+        custom_font=args.font,
     )
     return 0
 

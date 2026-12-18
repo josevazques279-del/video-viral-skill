@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "rubric_name": "Rúbrica de potencial creativo (heurística editorial, no predicción de viralidad)",
+  "creative_potential_score": 64,
+  "max_score": 95,
+  "breakdown": {
+    "hook_0_3s": 13,
+    "originality": 11,
+    "retention_pacing": 14,
+    "saves_shares_utility": 12,
+    "mute_clarity": 10,
+    "organic_comments": 4
+  },
+  "factual_audit": {
+    "all_claims_sourced": false,
+    "facts_separated_from_dramatization": false,
+    "no_reference_copying": true
+  },
+  "verdict": "REHACER",
+  "critical_issues": [
+    "Puntaje total (64/95) por debajo del umbral mínimo de 85.",
+    "La escena 2 cita un porcentaje de pérdidas sin `source_url` verificable en `verified_facts`.",
+    "No separa hechos documentados de dramatización en `dramatization_notes`.",
+    "El gancho inicial abre con el cliché '¿Sabías que en el mundo actual...?'."
+  ],
+  "actionable_fixes": [
+    "Reescribir el gancho de 0–3 s con contraste concreto y dato comprobable en < 1.5 s.",
+    "Añadir `source_url` HTTPS y `source_label` reales para cada cifra citada o eliminar el dato no verificado.",
+    "Declarar en `dramatization_notes` qué elementos visuales son simplificación ilustrativa."
+  ]
+}
