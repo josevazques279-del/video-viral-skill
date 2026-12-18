@@ -118,6 +118,23 @@ python3 scripts/qc_check.py \
 
 ---
 
+## Catálogo de Estilos Visuales (A–G)
+
+Elige el estilo antes de guionizar. Detalles completos en [`references/estilos.md`](references/estilos.md):
+
+| Estilo | Modo | Soporte en este repo |
+| :-: | :--- | :--- |
+| **A** | True-Crime / Historias reales 3D Low-Poly | Guía de dirección |
+| **B** | Relatos cotidianos 3D Retro POV 1.ª persona | Guía de dirección |
+| **C** | Suspenso 2D Noir por partes (Remotion) | Guía de dirección |
+| **F** | Explainer 2D Flat + captions karaoke caja azul | **Ejecutable** (`scripts/run_pipeline.py`) + plantilla Remotion `templates/estilo-f-remotion/` |
+| **G** | Machinima Roblox 3D (three.js + Playwright) | Plantilla `templates/estilo-g-roblox/` |
+| **Clips IA** | Veo / Flow / Kling / Sora | **Ejecutable** (`scripts/concat_clips.py`) |
+
+Todos los estilos pasan por las mismas 6 etapas, el mismo QC (`scripts/qc_check.py`) y el mismo historial anti-repetición.
+
+---
+
 ## Reglas Editoriales y Fuentes para Casos Reales
 
 Cuando el video trate hechos reales, historia, ciencia o noticias:
@@ -138,10 +155,10 @@ Consulta los tramos calibrados (bajo / medio / alto) para cada uno de los 6 pila
 
 ---
 
-## Roadmap (sin plantilla ejecutable todavía)
+## Roadmap
 
-- **Estilo D — 2D Noir por Partes (Remotion):** los contratos JSON y `qc_check.py` son reutilizables, pero todavía **no** incluye plantilla ejecutable en el repositorio.
-- **Estilos 3D (True-Crime Low-Poly, POV Retro, Machinima 3D):** se añadirán solo cuando cuenten con scripts y pruebas reproducibles.
+- **Estilos A, B y C:** hoy son guías de dirección; se convertirán en plantillas ejecutables cuando tengan scripts y pruebas reproducibles.
+- **Estilo G:** la plantilla requiere `three`, `playwright` y ajustar rutas en `render.mjs`; no está cubierta por las pruebas.
 
 ---
 

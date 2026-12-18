@@ -91,10 +91,22 @@ Todas las pruebas corren **100% offline** (sin depender de internet) y validan:
 
 ---
 
-## 🗺️ Roadmap (estilos aún sin plantilla ejecutable)
+## 🎨 Estilos disponibles (A–G)
 
-- **Estilo D — 2D Noir por Partes (Remotion):** aún no incluye plantilla ejecutable en el repositorio.
-- **Estilos 3D (True-Crime Low-Poly, POV Retro, Machinima 3D):** se incorporarán cuando cuenten con scripts y pruebas reproducibles.
+Catálogo completo en [`references/estilos.md`](references/estilos.md):
+
+| Estilo | Soporte |
+| :-- | :-- |
+| A — True-Crime 3D Low-Poly | Guía de dirección |
+| B — Relatos 3D Retro POV | Guía de dirección |
+| C — Suspenso 2D Noir (Remotion) | Guía de dirección |
+| F — Explainer 2D + captions karaoke | **Ejecutable** + plantilla Remotion (`templates/estilo-f-remotion/`) |
+| G — Machinima Roblox 3D | Plantilla three.js (`templates/estilo-g-roblox/`) |
+| Clips IA (Veo/Kling/Sora) | **Ejecutable** (`scripts/concat_clips.py`) |
+
+## 🗺️ Roadmap
+
+- Convertir los estilos A, B y C en plantillas ejecutables con pruebas reproducibles.
 
 ---
 
