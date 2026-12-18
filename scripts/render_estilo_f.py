@@ -11,17 +11,21 @@ Uso:
         --words out/words.json \
         --audio out/voice.wav \
         --out out/final.mp4 \
-        [--font /ruta/a/fuente.ttf]
+        [--font /ruta/a/fuente.ttf] [--lang es]
 """
 
 import argparse
 import json
 import math
 import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _common import get_lang_config
 
 PALETTES = [
     ((14, 21, 48), (26, 86, 176)),     # noche -> plano azul
@@ -67,8 +71,14 @@ def load_font(size: int, font_path: str | None = None) -> ImageFont.FreeTypeFont
     return ImageFont.load_default()
 
 
+def _text_metrics(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.ImageFont) -> tuple[int, int, int, int]:
+    """Devuelve (width, height, x_offset, y_offset) reales desde textbbox."""
+    bbox = draw.textbbox((0, 0), text, font=font)
+    return bbox[2] - bbox[0], bbox[3] - bbox[1], bbox[0], bbox[1]
+
+
 def wrap_text(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.ImageFont, max_width: int) -> list[str]:
-    """Envuelve texto respetando max_width, incluso si una palabra larga supera el ancho."""
+    """Envuelve texto respetando max_width usando bbox[2] - bbox[0]."""
     words = text.split()
     if not words:
         return []
@@ -77,17 +87,18 @@ def wrap_text(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.ImageFont, m
     current = ""
     for word in words:
         trial = f"{current} {word}".strip()
-        tw = draw.textbbox((0, 0), trial, font=font)[2]
+        tw, _, _, _ = _text_metrics(draw, trial, font)
         if tw <= max_width:
             current = trial
         else:
             if current:
                 lines.append(current)
-            # Si una sola palabra es más ancha que max_width, partirla por caracteres
-            if draw.textbbox((0, 0), word, font=font)[2] > max_width:
+            word_w, _, _, _ = _text_metrics(draw, word, font)
+            if word_w > max_width:
                 chunk = ""
                 for ch in word:
-                    if chunk and draw.textbbox((0, 0), chunk + ch, font=font)[2] > max_width:
+                    cand_w, _, _, _ = _text_metrics(draw, chunk + ch, font)
+                    if chunk and cand_w > max_width:
                         lines.append(chunk)
                         chunk = ch
                     else:
@@ -121,7 +132,7 @@ def fit_wrapped_text(
         lines = wrap_text(draw, text, font, max_width)
         line_h = max(12, int(size * line_spacing))
         total_h = len(lines) * line_h
-        max_w_seen = max((draw.textbbox((0, 0), ln, font=font)[2] for ln in lines), default=0)
+        max_w_seen = max((_text_metrics(draw, ln, font)[0] for ln in lines), default=0)
         if total_h <= max_height and max_w_seen <= max_width:
             return font, lines, line_h
         best_font, best_lines = font, lines
@@ -129,12 +140,11 @@ def fit_wrapped_text(
             break
         size -= 2
 
-    # Si aún excede max_height al tamaño mínimo, truncar última línea con "…"
     max_lines = max(1, max_height // max(1, line_h))
     if len(best_lines) > max_lines:
         best_lines = best_lines[:max_lines]
         last = best_lines[-1]
-        while len(last) > 1 and draw.textbbox((0, 0), last + "…", font=best_font)[2] > max_width:
+        while len(last) > 1 and _text_metrics(draw, last + "…", best_font)[0] > max_width:
             last = last[:-1]
         best_lines[-1] = last.rstrip() + "…"
     return best_font, best_lines, line_h
@@ -150,9 +160,8 @@ def draw_centered_lines(
     fill: tuple[int, int, int],
 ) -> None:
     for idx, line in enumerate(lines):
-        bbox = draw.textbbox((0, 0), line, font=font)
-        tw = bbox[2] - bbox[0]
-        draw.text((cx - tw // 2, top_y + idx * line_h), line, fill=fill, font=font)
+        tw, _, ox, oy = _text_metrics(draw, line, font)
+        draw.text((cx - tw // 2 - ox, top_y + idx * line_h - oy), line, fill=fill, font=font)
 
 
 def make_gradient(width: int, height: int, top_rgb: tuple[int, int, int], bot_rgb: tuple[int, int, int]) -> Image.Image:
@@ -184,10 +193,7 @@ def build_caption_cards(words: list[dict], max_words: int = 4) -> list[dict]:
     return cards
 
 
-def align_scenes(scenes: list[dict], total_duration: float) -> list[dict]:
-    """Asigna start_sec/end_sec coherentes con la duración real del audio."""
-    if not scenes:
-        return []
+def _align_scenes_proportional(scenes: list[dict], total_duration: float) -> list[dict]:
     weights = [max(1, len(s.get("narration", "").split())) for s in scenes]
     total_w = sum(weights)
     aligned = []
@@ -196,10 +202,90 @@ def align_scenes(scenes: list[dict], total_duration: float) -> list[dict]:
         dur = total_duration * (w / total_w)
         end = total_duration if idx == len(scenes) - 1 else cur + dur
         item = dict(sc)
-        item["start_sec"] = cur
-        item["end_sec"] = end
+        item["start_sec"] = round(cur, 3)
+        item["end_sec"] = round(end, 3)
         aligned.append(item)
         cur = end
+    return aligned
+
+
+def align_scenes(scenes: list[dict], total_duration: float, words: list[dict] | None = None) -> list[dict]:
+    """Alinea inicio/fin de cada escena usando los timestamps reales de `words.json`.
+
+    Hace matching secuencial de los tokens normalizados de `narration` contra `words`.
+    Si `words` está vacío o no alcanza para alinear todas las escenas, cae a reparto proporcional.
+    """
+    if not scenes:
+        return []
+    if not words:
+        return _align_scenes_proportional(scenes, total_duration)
+
+    norm_words = [normalize_word(str(w.get("word", ""))) for w in words]
+    n_words = len(words)
+    cursor = 0
+    matched_spans: list[tuple[int, int] | None] = []
+
+    for sc in scenes:
+        nar_tokens = [normalize_word(tok) for tok in str(sc.get("narration", "")).split()]
+        nar_tokens = [t for t in nar_tokens if t]
+        if not nar_tokens or cursor >= n_words:
+            matched_spans.append(None)
+            continue
+
+        first_idx: int | None = None
+        last_idx: int | None = None
+        for tok in nar_tokens:
+            found: int | None = None
+            limit = min(n_words, cursor + 4)
+            for j in range(cursor, limit):
+                if norm_words[j] == tok:
+                    found = j
+                    break
+            if found is not None:
+                if first_idx is None:
+                    first_idx = found
+                last_idx = found
+                cursor = found + 1
+            elif cursor < n_words:
+                # Tolerancia si TTS partió o alteró un token puntual
+                if first_idx is None:
+                    first_idx = cursor
+                last_idx = cursor
+                cursor += 1
+
+        if first_idx is not None and last_idx is not None:
+            matched_spans.append((first_idx, last_idx))
+        else:
+            matched_spans.append(None)
+
+    # Si alguna escena no pudo alinearse con words, usar fallback proporcional
+    if any(span is None for span in matched_spans):
+        return _align_scenes_proportional(scenes, total_duration)
+
+    aligned: list[dict] = []
+    for idx, (sc, span) in enumerate(zip(scenes, matched_spans)):
+        assert span is not None
+        start_i, end_i = span
+        item = dict(sc)
+        if idx == 0:
+            start_sec = 0.0
+        else:
+            prev_span = matched_spans[idx - 1]
+            assert prev_span is not None
+            prev_end = float(words[prev_span[1]]["end"])
+            cur_start = float(words[start_i]["start"])
+            # Cortar justo en el inicio de la nueva escena (o en prev_end si se solapan)
+            start_sec = max(prev_end, cur_start) if cur_start >= prev_end else cur_start
+        item["start_sec"] = round(min(start_sec, total_duration), 3)
+        aligned.append(item)
+
+    for idx in range(len(aligned)):
+        if idx < len(aligned) - 1:
+            end_sec = max(aligned[idx]["start_sec"], aligned[idx + 1]["start_sec"])
+        else:
+            end_sec = total_duration
+        aligned[idx]["end_sec"] = round(end_sec, 3)
+
     return aligned
 
 
@@ -235,6 +321,7 @@ def draw_scene_card(
     height: int,
     scale: float,
     font_path: str | None,
+    lang_cfg: dict[str, str],
 ) -> None:
     """Dibuja una tarjeta 2D flat limpia y animada con auto-ajuste de textos largos."""
     margin_x = int(84 * scale)
@@ -268,14 +355,13 @@ def draw_scene_card(
         draw.ellipse([dx - dot_r, dot_y - dot_r, dx + dot_r, dot_y + dot_r], fill=color)
 
     font_small = load_font(max(12, int(26 * scale)), font_path)
-    badge = f"ESCENA {scene_idx + 1}"
-    bb = draw.textbbox((0, 0), badge, font=font_small)
-    draw.text((x1 - (bb[2] - bb[0]) - int(32 * scale), y0 + int(18 * scale)), badge, fill=ACCENT_YELLOW, font=font_small)
+    badge = f"{lang_cfg['scene_label']} {scene_idx + 1}"
+    bw, _, box_x, box_y = _text_metrics(draw, badge, font_small)
+    draw.text((x1 - bw - int(32 * scale) - box_x, y0 + int(20 * scale) - box_y), badge, fill=ACCENT_YELLOW, font=font_small)
 
     cx = (x0 + x1) // 2
 
-    # Título con wrap + auto-reducción
-    title_text = scene.get("card_title", f"Escena {scene_idx + 1}")
+    title_text = scene.get("card_title", f"{lang_cfg['scene_label'].title()} {scene_idx + 1}")
     title_top = y0 + bar_h + int(34 * scale)
     title_max_h = int(140 * scale)
     font_title, title_lines, title_lh = fit_wrapped_text(
@@ -309,7 +395,7 @@ def draw_scene_card(
             outline=(148, 163, 184),
             width=max(2, int(3 * scale)),
         )
-        sub = scene.get("card_subtitle", "SIN VERIFICAR")
+        sub = scene.get("card_subtitle", lang_cfg["unverified_label"])
         f_sub, sub_lines, sub_lh = fit_wrapped_text(
             draw,
             sub,
@@ -328,7 +414,7 @@ def draw_scene_card(
         draw.line([(cx + arm, cy - arm), (cx - arm, cy + arm)], fill=RED_X, width=w_x)
 
     elif prop == "checklist":
-        items = scene.get("card_bullets", ["Resolución 1080x1920", "30 fps H.264 / AAC", "Audio normalizado"])[:4]
+        items = scene.get("card_bullets", ["1080x1920", "30 fps H.264 / AAC", "-14 LUFS"])[:4]
         slot_h = max(int(48 * scale), body_h // max(1, len(items)))
         check_x = x0 + int(68 * scale)
         text_x = check_x + int(38 * scale)
@@ -353,7 +439,8 @@ def draw_scene_card(
             col = (34, 197, 94) if done else (100, 116, 139)
             draw.ellipse([check_x - r, cy_dot - r, check_x + r, cy_dot + r], fill=col)
             for li, ln in enumerate(bul_lines):
-                draw.text((text_x, text_y + li * bul_lh), ln, fill=WHITE, font=f_bul)
+                _, _, ox, oy = _text_metrics(draw, ln, f_bul)
+                draw.text((text_x - ox, text_y + li * bul_lh - oy), ln, fill=WHITE, font=f_bul)
 
     else:
         sub = scene.get("card_subtitle", "")
@@ -382,7 +469,7 @@ def draw_scene_card(
 
     source = scene.get("source_label", "")
     if source:
-        src_txt = f"Fuente: {source}"
+        src_txt = f"{lang_cfg['source_prefix']} {source}"
         f_src, src_lines, src_lh = fit_wrapped_text(
             draw,
             src_txt,
@@ -405,7 +492,7 @@ def draw_karaoke_caption(
     scale: float,
     font_cap: ImageFont.ImageFont,
 ) -> None:
-    """Dibuja captions karaoke centrados arriba (~14–28%) con flex-wrap y caja azul #2F6FED."""
+    """Dibuja captions karaoke centrados arriba (~14–28%) usando bbox[2]-bbox[0] y compensando bbox[1]."""
     words = card["words"]
     if not words:
         return
@@ -416,8 +503,7 @@ def draw_karaoke_caption(
     lines: list[list[dict]] = [[]]
     cur_w = 0
     for w in words:
-        wb = draw.textbbox((0, 0), w["word"], font=font_cap)
-        ww = wb[2] - wb[0]
+        ww, _, _, _ = _text_metrics(draw, w["word"], font_cap)
         if lines[-1] and cur_w + space_w + ww > max_line_w:
             lines.append([w])
             cur_w = ww
@@ -431,23 +517,23 @@ def draw_karaoke_caption(
     start_y = int(height * 0.14)
 
     for li, line in enumerate(lines):
-        widths = [draw.textbbox((0, 0), w["word"], font=font_cap)[2] for w in line]
-        total_w = sum(widths) + space_w * max(0, len(line) - 1)
+        metrics = [_text_metrics(draw, w["word"], font_cap) for w in line]
+        total_w = sum(m[0] for m in metrics) + space_w * max(0, len(line) - 1)
         x = (width - total_w) // 2
         y = start_y + li * line_h
 
-        for w, ww in zip(line, widths):
-            wb = draw.textbbox((0, 0), w["word"], font=font_cap)
-            wh = wb[3] - wb[1]
+        for w, (ww, wh, ox, oy) in zip(line, metrics):
             spoken = t >= w["start"]
             is_hl = normalize_word(w["word"]) in highlight_set
 
             if is_hl and spoken:
-                draw_blue_editor_box(draw, x, y, x + ww, y + wh + int(8 * scale), scale)
+                draw_blue_editor_box(draw, x, y, x + ww, y + wh, scale)
 
             color = WHITE if spoken else MUTED_WHITE
-            draw.text((x + 2, y + 2), w["word"], fill=(10, 14, 28), font=font_cap)
-            draw.text((x, y), w["word"], fill=color, font=font_cap)
+            draw_x = x - ox
+            draw_y = y - oy
+            draw.text((draw_x + 2, draw_y + 2), w["word"], fill=(10, 14, 28), font=font_cap)
+            draw.text((draw_x, draw_y), w["word"], fill=color, font=font_cap)
             x += ww + space_w
 
 
@@ -472,16 +558,22 @@ def render_video(
     height: int = 1920,
     fps: int = 30,
     custom_font: Path | None = None,
+    lang: str = "es",
 ) -> None:
     script = json.loads(script_path.read_text(encoding="utf-8"))
+    raw_scenes = script.get("scenes", [])
+    if not raw_scenes:
+        raise ValueError(f"El guion {script_path} no contiene escenas en 'scenes'.")
+
     words = json.loads(words_path.read_text(encoding="utf-8"))
     duration = get_audio_duration(audio_path)
     total_frames = max(1, int(math.ceil(duration * fps)))
 
-    scenes = align_scenes(script.get("scenes", []), duration)
+    scenes = align_scenes(raw_scenes, duration, words=words)
     cards = build_caption_cards(words, max_words=4)
     scale = width / 1080.0
 
+    lang_cfg = get_lang_config(lang)
     font_path = resolve_font_path(custom_font)
     font_cap = load_font(max(18, int(62 * scale)), font_path)
 
@@ -534,7 +626,7 @@ def render_video(
             img = bg_cache[scene_idx % len(bg_cache)].copy()
             draw = ImageDraw.Draw(img)
 
-            draw_scene_card(draw, scene, scene_idx, progress, width, height, scale, font_path)
+            draw_scene_card(draw, scene, scene_idx, progress, width, height, scale, font_path, lang_cfg)
 
             active_card = None
             for c in cards:
@@ -570,6 +662,7 @@ def main() -> int:
     parser.add_argument("--height", type=int, default=1920)
     parser.add_argument("--fps", type=int, default=30)
     parser.add_argument("--font", type=Path, default=None, help="Ruta opcional a archivo .ttf/.otf")
+    parser.add_argument("--lang", default="es", help="Idioma para etiquetas UI (es, en)")
     args = parser.parse_args()
 
     render_video(
@@ -581,6 +674,7 @@ def main() -> int:
         height=args.height,
         fps=args.fps,
         custom_font=args.font,
+        lang=args.lang,
     )
     return 0
 

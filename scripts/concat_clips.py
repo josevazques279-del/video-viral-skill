@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """Une una lista ordenada de clips .mp4 (Modo Clips IA Generativa), normaliza resolución
-(1080x1920 @ 30fps, h264/yuv420p, aac 48 kHz), mezcla música opcional y normaliza el audio
-final a -14 LUFS / -1.5 dBTP, dejando el archivo listo para `scripts/qc_check.py`.
+(1080x1920 @ 30fps, h264/yuv420p, aac 48 kHz), mezcla música opcional (con ducking
+automático `sidechaincompress` o volumen fijo configurable) y normaliza el audio final
+a -14 LUFS / -1.5 dBTP, dejando el archivo listo para `scripts/qc_check.py`.
+
+Soporta validación de plan (`--plan 04_clips_plan.json`) e integración anti-repetición
+con `.video-viral/history.json` (`--history`, `--allow-duplicate`).
 
 Uso:
     python3 scripts/concat_clips.py \
-      --clips clip1.mp4 clip2.mp4 clip3.mp4 \
+      --clips clip1.mp4 clip2.mp4 \
       --out output/final.mp4 \
-      [--music fondo.mp3] \
-      [--width 1080 --height 1920 --fps 30]
+      [--music fondo.mp3] [--ducking | --fixed-music-volume] [--music-volume 0.25] \
+      [--plan 04_clips_plan.json] [--history .video-viral/history.json] [--allow-duplicate]
 """
 
 import argparse
@@ -18,9 +22,48 @@ import sys
 import tempfile
 from pathlib import Path
 
+SCRIPTS_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(SCRIPTS_DIR))
+from _common import (
+    append_history_entry,
+    check_duplicate,
+    load_history,
+    run_ffmpeg,
+    slugify,
+)
+
+
+def validate_clips_plan(plan_path: Path) -> tuple[dict, list[Path]]:
+    """Valida estructura básica de 04_clips_plan.json y existencia de cada clip."""
+    if not plan_path.exists():
+        raise FileNotFoundError(f"No existe el plan de clips: {plan_path}")
+
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    if not isinstance(plan, dict):
+        raise ValueError("El plan JSON debe ser un objeto.")
+
+    clips_spec = plan.get("clips")
+    if not isinstance(clips_spec, list) or len(clips_spec) == 0:
+        raise ValueError("El plan JSON debe contener una lista no vacía en `clips`.")
+
+    sorted_specs = sorted(clips_spec, key=lambda c: c.get("order", 0) if isinstance(c, dict) else 0)
+    resolved: list[Path] = []
+    for idx, item in enumerate(sorted_specs, start=1):
+        if not isinstance(item, dict) or not str(item.get("file", "")).strip():
+            raise ValueError(f"clips[{idx}] debe ser un objeto con campo `file` no vacío.")
+        raw_path = Path(str(item["file"]))
+        candidate = raw_path if raw_path.is_absolute() else (plan_path.parent / raw_path)
+        if not candidate.exists() and raw_path.exists():
+            candidate = raw_path
+        if not candidate.exists():
+            raise FileNotFoundError(f"No existe el clip declarado en el plan: {item['file']} (buscado en {candidate})")
+        resolved.append(candidate)
+
+    return plan, resolved
+
 
 def has_audio_stream(video_path: Path) -> bool:
-    raw = subprocess.check_output(
+    proc = run_ffmpeg(
         [
             "ffprobe",
             "-v", "error",
@@ -29,13 +72,13 @@ def has_audio_stream(video_path: Path) -> bool:
             "-of", "json",
             str(video_path),
         ],
-        text=True,
+        context="ffprobe audio stream",
     )
-    return len(json.loads(raw).get("streams", [])) > 0
+    return len(json.loads(proc.stdout).get("streams", [])) > 0
 
 
 def get_duration(media_path: Path) -> float:
-    out = subprocess.check_output(
+    proc = run_ffmpeg(
         [
             "ffprobe",
             "-v", "error",
@@ -43,18 +86,22 @@ def get_duration(media_path: Path) -> float:
             "-of", "default=noprint_wrappers=1:nokey=1",
             str(media_path),
         ],
-        text=True,
-    ).strip()
-    return float(out)
+        context="ffprobe duration",
+    )
+    return float(proc.stdout.strip())
 
 
-def normalize_clip(src: Path, dst: Path, width: int, height: int, fps: int) -> None:
-    """Normaliza cada clip a resolución vertical, fps, h264/yuv420p y audio 48 kHz estéreo."""
+def normalize_clip(src: Path, dst: Path, width: int, height: int, fps: int) -> bool:
+    """Normaliza cada clip a resolución vertical, fps, h264/yuv420p y audio 48 kHz estéreo.
+
+    Devuelve True si el clip original tenía pista de audio.
+    """
     vf = (
         f"scale={width}:{height}:force_original_aspect_ratio=increase,"
         f"crop={width}:{height},fps={fps},setsar=1,format=yuv420p"
     )
-    if has_audio_stream(src):
+    had_audio = has_audio_stream(src)
+    if had_audio:
         cmd = [
             "ffmpeg", "-y",
             "-i", str(src),
@@ -76,7 +123,8 @@ def normalize_clip(src: Path, dst: Path, width: int, height: int, fps: int) -> N
             "-shortest",
             str(dst),
         ]
-    subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    run_ffmpeg(cmd, context=f"ffmpeg normalize_clip ({src.name})")
+    return had_audio
 
 
 def concat_clips(
@@ -86,6 +134,8 @@ def concat_clips(
     width: int = 1080,
     height: int = 1920,
     fps: int = 30,
+    ducking: bool = True,
+    music_volume: float = 0.25,
 ) -> None:
     if not clips:
         raise ValueError("Debes proporcionar al menos un clip .mp4.")
@@ -100,9 +150,11 @@ def concat_clips(
     with tempfile.TemporaryDirectory() as tmp:
         tmp_dir = Path(tmp)
         norm_paths: list[Path] = []
+        any_voice_audio = False
         for idx, clip in enumerate(clips):
             dst = tmp_dir / f"norm_{idx:03d}.mp4"
-            normalize_clip(clip, dst, width=width, height=height, fps=fps)
+            if normalize_clip(clip, dst, width=width, height=height, fps=fps):
+                any_voice_audio = True
             norm_paths.append(dst)
 
         list_file = tmp_dir / "concat.txt"
@@ -112,7 +164,7 @@ def concat_clips(
         )
 
         merged = tmp_dir / "merged.mp4"
-        subprocess.run(
+        run_ffmpeg(
             [
                 "ffmpeg", "-y",
                 "-f", "concat", "-safe", "0",
@@ -121,14 +173,12 @@ def concat_clips(
                 "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "192k",
                 str(merged),
             ],
-            check=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            context="ffmpeg concat clips",
         )
 
         total_dur = get_duration(merged)
         if music_path is None:
-            subprocess.run(
+            run_ffmpeg(
                 [
                     "ffmpeg", "-y",
                     "-i", str(merged),
@@ -138,22 +188,35 @@ def concat_clips(
                     "-movflags", "+faststart",
                     str(out_path),
                 ],
-                check=True,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+                context="ffmpeg loudnorm concat",
             )
         else:
             fade_dur = min(1.5, max(0.3, total_dur * 0.15))
             fade_start = max(0.0, total_dur - fade_dur)
-            filter_complex = (
-                "[0:a]aformat=sample_rates=48000:channel_layouts=stereo[a0];"
-                f"[1:a]aformat=sample_rates=48000:channel_layouts=stereo,"
-                f"atrim=0:{total_dur:.3f},asetpts=PTS-STARTPTS,"
-                f"volume=0.25,afade=t=out:st={fade_start:.3f}:d={fade_dur:.3f}[m0];"
-                "[a0][m0]amix=inputs=2:duration=first:dropout_transition=2,"
-                "loudnorm=I=-14:TP=-1.5:LRA=11[aout]"
-            )
-            subprocess.run(
+            vol = max(0.02, min(1.0, float(music_volume)))
+            use_ducking = ducking and any_voice_audio
+
+            if use_ducking:
+                filter_complex = (
+                    "[0:a]aformat=sample_rates=48000:channel_layouts=stereo,asplit=2[a_mix][a_sc];"
+                    f"[1:a]aformat=sample_rates=48000:channel_layouts=stereo,"
+                    f"atrim=0:{total_dur:.3f},asetpts=PTS-STARTPTS,"
+                    f"volume={vol:.3f},afade=t=out:st={fade_start:.3f}:d={fade_dur:.3f}[m_base];"
+                    "[m_base][a_sc]sidechaincompress=threshold=0.03:ratio=6:attack=25:release=250[m_duck];"
+                    "[a_mix][m_duck]amix=inputs=2:duration=first:dropout_transition=2,"
+                    "loudnorm=I=-14:TP=-1.5:LRA=11[aout]"
+                )
+            else:
+                filter_complex = (
+                    "[0:a]aformat=sample_rates=48000:channel_layouts=stereo[a0];"
+                    f"[1:a]aformat=sample_rates=48000:channel_layouts=stereo,"
+                    f"atrim=0:{total_dur:.3f},asetpts=PTS-STARTPTS,"
+                    f"volume={vol:.3f},afade=t=out:st={fade_start:.3f}:d={fade_dur:.3f}[m0];"
+                    "[a0][m0]amix=inputs=2:duration=first:dropout_transition=2,"
+                    "loudnorm=I=-14:TP=-1.5:LRA=11[aout]"
+                )
+
+            run_ffmpeg(
                 [
                     "ffmpeg", "-y",
                     "-i", str(merged),
@@ -167,9 +230,7 @@ def concat_clips(
                     "-movflags", "+faststart",
                     str(out_path),
                 ],
-                check=True,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+                context="ffmpeg mezcla concat+música",
             )
 
     print(f"OK [concat_clips]: {len(clips)} clips -> {out_path} ({width}x{height} @ {fps}fps)")
@@ -177,22 +238,89 @@ def concat_clips(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Une clips .mp4 en 9:16 normalizado y audio -14 LUFS.")
-    parser.add_argument("--clips", type=Path, nargs="+", required=True, help="Lista ordenada de clips .mp4.")
+    parser.add_argument("--clips", type=Path, nargs="+", default=None, help="Lista ordenada de clips .mp4.")
+    parser.add_argument("--plan", type=Path, default=None, help="Ruta opcional a 04_clips_plan.json.")
     parser.add_argument("--out", type=Path, required=True, help="Ruta del video final .mp4.")
     parser.add_argument("--music", type=Path, default=None, help="Música de fondo opcional.")
+    parser.add_argument("--music-volume", type=float, default=0.25, help="Volumen base de la música (0.02–1.0).")
+    parser.add_argument("--fixed-music-volume", action="store_true", help="Desactiva ducking y usa volumen fijo.")
+    parser.add_argument("--history", type=Path, default=None, help="Ruta opcional a .video-viral/history.json.")
+    parser.add_argument("--allow-duplicate", action="store_true", help="Permite producir aunque el título/slug ya exista.")
+    parser.add_argument("--title", default=None, help="Título del video para history.json.")
+    parser.add_argument("--slug", default=None, help="Slug del video para history.json.")
+    parser.add_argument("--qc-dir", type=Path, default=None, help="Directorio de evidencia QC (opcional).")
+    parser.add_argument("--qc-report", type=Path, default=None, help="Ruta del reporte 05_qc_report.json (opcional).")
     parser.add_argument("--width", type=int, default=1080)
     parser.add_argument("--height", type=int, default=1920)
     parser.add_argument("--fps", type=int, default=30)
     args = parser.parse_args()
 
+    plan_data: dict = {}
+    clips: list[Path] = []
+    if args.plan is not None:
+        plan_data, clips = validate_clips_plan(args.plan)
+    if args.clips is not None:
+        clips = list(args.clips)
+    if not clips:
+        print("Error: debes pasar --clips o --plan con clips válidos.", file=sys.stderr)
+        return 1
+
+    title = str(args.title or plan_data.get("title") or args.out.stem).strip()
+    slug = str(args.slug or plan_data.get("slug") or slugify(title)).strip()
+
+    history = None
+    if args.history is not None:
+        history = load_history(args.history)
+        existing = check_duplicate(history, title, slug)
+        if existing and not args.allow_duplicate:
+            print(
+                f"Error: el tema '{title}' (slug '{slug}') ya existe en {args.history} "
+                f"(id={existing.get('id')}). Usa --allow-duplicate si quieres forzarlo.",
+                file=sys.stderr,
+            )
+            return 1
+
     concat_clips(
-        clips=args.clips,
+        clips=clips,
         out_path=args.out,
         music_path=args.music,
         width=args.width,
         height=args.height,
         fps=args.fps,
+        ducking=not args.fixed_music_volume,
+        music_volume=args.music_volume,
     )
+
+    # Si se pidió history o qc-report, validar con qc_check.py antes de registrar en history.json
+    if args.history is not None or args.qc_report is not None:
+        qc_dir = args.qc_dir or (args.out.parent / "qc")
+        qc_report_path = args.qc_report or (args.out.parent / "05_qc_report.json")
+        subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPTS_DIR / "qc_check.py"),
+                "--video", str(args.out),
+                "--qc-dir", str(qc_dir),
+                "--report", str(qc_report_path),
+                "--width", str(args.width),
+                "--height", str(args.height),
+                "--fps", str(args.fps),
+            ],
+            check=True,
+        )
+        qc_report = json.loads(qc_report_path.read_text(encoding="utf-8"))
+        if args.history is not None and history is not None and qc_report.get("verdict") == "LISTO":
+            entry = append_history_entry(
+                args.history,
+                history,
+                title=title,
+                slug=slug,
+                style=str(plan_data.get("mode") or "CLIPS_IA"),
+                duration_sec=qc_report.get("metrics", {}).get("duration_sec", 0.0),
+                video_path=args.out,
+            )
+            print(f"Historial actualizado ({entry['id']}) -> {args.history}")
+
     return 0
 
 

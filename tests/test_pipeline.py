@@ -435,7 +435,236 @@ class TestVideoViralSkill(unittest.TestCase):
             qc = json.loads(qc_report.read_text(encoding="utf-8"))
             self.assertEqual(qc["verdict"], "LISTO", msg=qc)
             self.assertGreaterEqual(qc["metrics"]["duration_sec"], 3.5)
+            self.assertIn("audio_analysis", qc)
+            self.assertTrue(qc["audio_analysis"]["lufs_ok"])
+            self.assertTrue(qc["audio_analysis"]["true_peak_ok"])
+            self.assertTrue(qc["audio_analysis"]["silence_ok"])
             self.assertEqual(qc["defects"], [])
+
+    # --- 5 nuevos tests de la mejora puntual v3.1 ---
+
+    def test_align_scenes_uses_real_word_timestamps_with_unequal_pauses(self) -> None:
+        """Alineación por timestamps reales de words.json con pausas desiguales + fallback proporcional."""
+        render_mod = _load_script_module("render_estilo_f", "render_estilo_f.py")
+        scenes = [
+            {"id": 1, "narration": "Hola mundo"},
+            {"id": 2, "narration": "Pausa larga aquí"},
+            {"id": 3, "narration": "Cierre final"},
+        ]
+        # Escena 1 corta (0.1–0.9s), gran pausa hasta 4.0s, escena 2 (4.0–5.2s), escena 3 (8.0–9.0s)
+        words = [
+            {"word": "Hola", "start": 0.1, "end": 0.4},
+            {"word": "mundo", "start": 0.5, "end": 0.9},
+            {"word": "Pausa", "start": 4.0, "end": 4.4},
+            {"word": "larga", "start": 4.5, "end": 4.8},
+            {"word": "aquí", "start": 4.9, "end": 5.2},
+            {"word": "Cierre", "start": 8.0, "end": 8.4},
+            {"word": "final", "start": 8.5, "end": 9.0},
+        ]
+        aligned = render_mod.align_scenes(scenes, total_duration=10.0, words=words)
+        self.assertEqual(aligned[0]["start_sec"], 0.0)
+        self.assertEqual(aligned[1]["start_sec"], 4.0)
+        self.assertEqual(aligned[2]["start_sec"], 8.0)
+        self.assertEqual(aligned[2]["end_sec"], 10.0)
+
+        # Fallback proporcional cuando words está vacío
+        fallback = render_mod.align_scenes(scenes, total_duration=7.0, words=[])
+        self.assertAlmostEqual(fallback[0]["end_sec"], 2.0, places=2)
+        self.assertAlmostEqual(fallback[1]["end_sec"], 5.0, places=2)
+        self.assertAlmostEqual(fallback[2]["end_sec"], 7.0, places=2)
+
+    def test_render_estilo_f_empty_scenes_raises_value_error(self) -> None:
+        """render_video lanza ValueError claro cuando `scenes` está vacío."""
+        render_mod = _load_script_module("render_estilo_f", "render_estilo_f.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            script_path = tmp_path / "empty.json"
+            script_path.write_text(json.dumps({"style": "F", "scenes": []}), encoding="utf-8")
+            words_path = tmp_path / "words.json"
+            words_path.write_text("[]", encoding="utf-8")
+            audio_path = tmp_path / "dummy.wav"
+            audio_path.write_bytes(b"RIFF")
+
+            with self.assertRaises(ValueError) as ctx:
+                render_mod.render_video(script_path, words_path, audio_path, tmp_path / "out.mp4")
+            self.assertIn("scenes", str(ctx.exception))
+
+    def test_qc_check_detects_long_silence_and_bad_lufs(self) -> None:
+        """qc_check.py detecta silencios largos anormales y sonoridad fuera de rango en audio_analysis."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            silent_mp4 = tmp_path / "silent.mp4"
+            qc_dir = tmp_path / "qc"
+            qc_report = tmp_path / "05_qc_report.json"
+
+            # Video brillante de 4.5s pero con pista de audio completamente silenciosa
+            subprocess.run(
+                [
+                    "ffmpeg", "-y",
+                    "-f", "lavfi", "-i", "color=c=0x1A56B0:s=360x640:r=15:d=4.5",
+                    "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000",
+                    "-t", "4.5",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", "-ar", "48000", "-ac", "2",
+                    str(silent_mp4),
+                ],
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+
+            p_qc = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPTS_DIR / "qc_check.py"),
+                    "--video", str(silent_mp4),
+                    "--qc-dir", str(qc_dir),
+                    "--report", str(qc_report),
+                    "--width", "360",
+                    "--height", "640",
+                    "--fps", "15",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(p_qc.returncode, 0)
+            report = json.loads(qc_report.read_text(encoding="utf-8"))
+            self.assertEqual(report["verdict"], "CORREGIR")
+            self.assertIn("audio_analysis", report)
+            self.assertFalse(report["audio_analysis"]["silence_ok"])
+            self.assertFalse(report["audio_analysis"]["lufs_ok"])
+            self.assertGreaterEqual(len(report["audio_analysis"]["long_silences"]), 1)
+
+    def test_tts_mock_extension_handling_real_mp3_and_wav_fallback(self) -> None:
+        """synthesize_mock codifica MP3 real para .mp3 y cae a .wav con aviso para extensiones raras."""
+        tts_mod = _load_script_module("tts_palabras", "tts_palabras.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            mp3_path = tmp_path / "voz.mp3"
+            words_path = tmp_path / "words.json"
+
+            out = tts_mod.synthesize_mock("Hola prueba mp3 real.", mp3_path, words_path)
+            self.assertEqual(out, mp3_path)
+            self.assertTrue(mp3_path.exists())
+
+            # Verificar con ffprobe que realmente es códec mp3 (no bytes WAV disfrazados)
+            probe = json.loads(
+                subprocess.check_output(
+                    [
+                        "ffprobe", "-v", "error",
+                        "-select_streams", "a:0",
+                        "-show_entries", "stream=codec_name",
+                        "-of", "json",
+                        str(mp3_path),
+                    ],
+                    text=True,
+                )
+            )
+            self.assertEqual(probe["streams"][0]["codec_name"], "mp3")
+
+            # Extensión no soportada -> fuerza .wav
+            weird_path = tmp_path / "voz.ogg"
+            out_wav = tts_mod.synthesize_mock("Fallback wav.", weird_path, tmp_path / "words2.json")
+            self.assertEqual(out_wav.suffix, ".wav")
+            self.assertTrue(out_wav.exists())
+
+    def test_concat_clips_plan_validation_and_history_parity(self) -> None:
+        """concat_clips.py valida --plan, bloquea duplicados en --history y registra VV-001 tras QC LISTO."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            clip1 = tmp_path / "clip1.mp4"
+            clip2 = tmp_path / "clip2.mp4"
+            history_file = tmp_path / "history.json"
+
+            for clip, col, freq in [(clip1, "0x1A56B0", 440), (clip2, "0x2F5E2E", 330)]:
+                subprocess.run(
+                    [
+                        "ffmpeg", "-y",
+                        "-f", "lavfi", "-i", f"color=c={col}:s=360x640:r=15:d=2",
+                        "-f", "lavfi", "-i", f"sine=frequency={freq}:sample_rate=48000:duration=2",
+                        "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                        "-c:a", "aac", "-ar", "48000", "-ac", "2",
+                        str(clip),
+                    ],
+                    check=True,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+
+            # Plan inválido (clip faltante) debe fallar
+            bad_plan = tmp_path / "bad_plan.json"
+            bad_plan.write_text(
+                json.dumps({"mode": "CLIPS_IA", "title": "Historia Demo", "clips": [{"order": 1, "file": "no_existe.mp4"}]}),
+                encoding="utf-8",
+            )
+            p_bad = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPTS_DIR / "concat_clips.py"),
+                    "--plan", str(bad_plan),
+                    "--out", str(tmp_path / "bad.mp4"),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(p_bad.returncode, 0)
+
+            # Plan válido + history -> registra VV-001 tras QC LISTO
+            good_plan = tmp_path / "04_clips_plan.json"
+            good_plan.write_text(
+                json.dumps(
+                    {
+                        "mode": "CLIPS_IA",
+                        "title": "Historia IA Demo",
+                        "clips": [
+                            {"order": 1, "file": "clip1.mp4"},
+                            {"order": 2, "file": "clip2.mp4"},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            out1 = tmp_path / "run1" / "final.mp4"
+            p_ok = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPTS_DIR / "concat_clips.py"),
+                    "--plan", str(good_plan),
+                    "--history", str(history_file),
+                    "--out", str(out1),
+                    "--width", "360",
+                    "--height", "640",
+                    "--fps", "15",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(p_ok.returncode, 0, msg=f"STDOUT:\n{p_ok.stdout}\nSTDERR:\n{p_ok.stderr}")
+            hist = json.loads(history_file.read_text(encoding="utf-8"))
+            self.assertEqual(len(hist["entries"]), 1)
+            self.assertEqual(hist["entries"][0]["id"], "VV-001")
+
+            # Segunda corrida sin --allow-duplicate -> bloqueada
+            p_dup = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPTS_DIR / "concat_clips.py"),
+                    "--plan", str(good_plan),
+                    "--history", str(history_file),
+                    "--out", str(tmp_path / "run2" / "final.mp4"),
+                    "--width", "360",
+                    "--height", "640",
+                    "--fps", "15",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(p_dup.returncode, 0)
+            self.assertIn("--allow-duplicate", p_dup.stderr)
 
 
 if __name__ == "__main__":

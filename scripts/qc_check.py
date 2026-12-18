@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Control de calidad automatizado (técnico + generación de evidencia visual).
+"""Control de calidad automatizado (técnico + análisis de audio + generación de evidencia visual).
 
 Valida con ffprobe/ffmpeg:
   - Existencia de archivos esperados
   - Resolución, FPS, códec de video (h264 / yuv420p) y audio (aac / 48 kHz)
   - Duración <= 180s y sincronía audio/video
+  - Sonoridad integrada (~ -14 LUFS), True Peak (<= -1.0 dBTP) y silencios largos anormales
   - Que el fotograma inicial (t=0.05s) no sea negro
 
 Además extrae evidencia visual (`contact_sheet.png` + 3 frames clave) y guarda
-`qc_report.json` con una lista explícita de puntos para revisión visual manual.
+`05_qc_report.json` con una lista explícita de puntos para revisión visual manual.
 
 Uso:
     python3 scripts/qc_check.py --video out/final.mp4 --qc-dir out/qc --report out/05_qc_report.json
@@ -16,24 +17,30 @@ Uso:
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 from PIL import Image
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _common import run_ffmpeg
+
 
 def run_ffprobe(video_path: Path) -> dict:
-    cmd = [
-        "ffprobe",
-        "-v", "error",
-        "-show_format",
-        "-show_streams",
-        "-of", "json",
-        str(video_path),
-    ]
-    raw = subprocess.check_output(cmd, text=True)
-    return json.loads(raw)
+    proc = run_ffmpeg(
+        [
+            "ffprobe",
+            "-v", "error",
+            "-show_format",
+            "-show_streams",
+            "-of", "json",
+            str(video_path),
+        ],
+        context="ffprobe qc",
+    )
+    return json.loads(proc.stdout)
 
 
 def parse_fps(rate_str: str) -> float:
@@ -43,17 +50,127 @@ def parse_fps(rate_str: str) -> float:
     return float(rate_str)
 
 
+def analyze_audio(
+    video_path: Path,
+    lufs_min: float = -19.0,
+    lufs_max: float = -10.0,
+    max_true_peak: float = -1.0,
+    max_silence_sec: float = 3.0,
+) -> tuple[dict, list[str]]:
+    """Mide LUFS integrado, True Peak y silencios largos anormales usando ffmpeg."""
+    audio_defects: list[str] = []
+
+    # 1. Medición de sonoridad integrada y True Peak con loudnorm (pass 1)
+    ln_proc = run_ffmpeg(
+        [
+            "ffmpeg",
+            "-i", str(video_path),
+            "-af", "loudnorm=I=-14:TP=-1.5:LRA=11:print_format=json",
+            "-f", "null",
+            "-",
+        ],
+        context="ffmpeg loudnorm analysis",
+    )
+    ln_stderr = ln_proc.stderr or ""
+    json_match = re.search(r"\{[^{}]*\"input_i\"[^{}]*\}", ln_stderr, re.DOTALL)
+    integrated_lufs: float | None = None
+    true_peak_dbtp: float | None = None
+    if json_match:
+        ln_data = json.loads(json_match.group(0))
+        try:
+            integrated_lufs = float(ln_data["input_i"])
+        except (KeyError, ValueError):
+            integrated_lufs = None
+        try:
+            true_peak_dbtp = float(ln_data["input_tp"])
+        except (KeyError, ValueError):
+            true_peak_dbtp = None
+
+    lufs_ok = integrated_lufs is not None and (lufs_min <= integrated_lufs <= lufs_max)
+    true_peak_ok = true_peak_dbtp is not None and (true_peak_dbtp <= max_true_peak)
+
+    if integrated_lufs is None:
+        audio_defects.append("No se pudo medir la sonoridad integrada (LUFS) del audio.")
+    elif not lufs_ok:
+        audio_defects.append(
+            f"Sonoridad integrada {integrated_lufs:.2f} LUFS fuera de rango tolerable [{lufs_min:.1f}, {lufs_max:.1f}] LUFS."
+        )
+
+    if true_peak_dbtp is None:
+        audio_defects.append("No se pudo medir el True Peak (dBTP) del audio.")
+    elif not true_peak_ok:
+        audio_defects.append(
+            f"True Peak {true_peak_dbtp:.2f} dBTP supera el límite seguro de {max_true_peak:.1f} dBTP (riesgo de clipping)."
+        )
+
+    # 2. Detección de silencios largos anormales
+    sil_proc = run_ffmpeg(
+        [
+            "ffmpeg",
+            "-i", str(video_path),
+            "-af", f"silencedetect=noise=-45dB:d={max_silence_sec:.2f}",
+            "-f", "null",
+            "-",
+        ],
+        context="ffmpeg silencedetect",
+    )
+    sil_stderr = sil_proc.stderr or ""
+    long_silences: list[dict] = []
+    for m in re.finditer(r"silence_end:\s*([\d.]+)\s*\|\s*silence_duration:\s*([\d.]+)", sil_stderr):
+        end_s = float(m.group(1))
+        dur_s = float(m.group(2))
+        long_silences.append(
+            {
+                "start_sec": round(max(0.0, end_s - dur_s), 3),
+                "end_sec": round(end_s, 3),
+                "duration_sec": round(dur_s, 3),
+            }
+        )
+
+    # Capturar silencio abierto hasta el final del archivo si no hubo silence_end
+    starts = [float(m.group(1)) for m in re.finditer(r"silence_start:\s*([\d.]+)", sil_stderr)]
+    if len(starts) > len(long_silences):
+        long_silences.append(
+            {
+                "start_sec": round(starts[-1], 3),
+                "end_sec": None,
+                "duration_sec": round(max_silence_sec, 3),
+            }
+        )
+
+    silence_ok = len(long_silences) == 0
+    if not silence_ok:
+        audio_defects.append(
+            f"Se detectaron {len(long_silences)} silencio(s) largo(s) >= {max_silence_sec:.1f}s en el audio."
+        )
+
+    analysis = {
+        "integrated_lufs": round(integrated_lufs, 2) if integrated_lufs is not None else None,
+        "true_peak_dbtp": round(true_peak_dbtp, 2) if true_peak_dbtp is not None else None,
+        "lufs_range": [lufs_min, lufs_max],
+        "max_true_peak_dbtp": max_true_peak,
+        "max_silence_sec": max_silence_sec,
+        "long_silences": long_silences,
+        "lufs_ok": lufs_ok,
+        "true_peak_ok": true_peak_ok,
+        "silence_ok": silence_ok,
+    }
+    return analysis, audio_defects
+
+
 def extract_frame(video_path: Path, timestamp: float, out_png: Path) -> None:
     out_png.parent.mkdir(parents=True, exist_ok=True)
-    cmd = [
-        "ffmpeg", "-y",
-        "-ss", f"{max(0.0, timestamp):.3f}",
-        "-i", str(video_path),
-        "-frames:v", "1",
-        "-q:v", "2",
-        str(out_png),
-    ]
-    subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    run_ffmpeg(
+        [
+            "ffmpeg", "-y",
+            "-ss", f"{max(0.0, timestamp):.3f}",
+            "-i", str(video_path),
+            "-frames:v", "1",
+            "-q:v", "2",
+            str(out_png),
+        ],
+        context=f"ffmpeg extract_frame ({out_png.name})",
+    )
 
 
 def make_contact_sheet(video_path: Path, duration: float, out_png: Path, cols: int = 3, rows: int = 2) -> None:
@@ -100,6 +217,10 @@ def run_qc(
     expected_fps: int = 30,
     max_duration: float = 180.0,
     required_files: list[Path] | None = None,
+    lufs_min: float = -19.0,
+    lufs_max: float = -10.0,
+    max_true_peak: float = -1.0,
+    max_silence_sec: float = 3.0,
 ) -> dict:
     defects: list[str] = []
 
@@ -143,6 +264,7 @@ def run_qc(
         if pix_fmt != "yuv420p":
             defects.append(f"Formato de píxel '{pix_fmt}' != 'yuv420p'.")
 
+    audio_analysis: dict = {}
     if a_stream:
         a_codec = a_stream.get("codec_name", "")
         sample_rate = int(a_stream.get("sample_rate", 0))
@@ -150,13 +272,20 @@ def run_qc(
             defects.append(f"Códec de audio '{a_codec}' != 'aac'.")
         if sample_rate != 48000:
             defects.append(f"Sample rate de audio {sample_rate} Hz != 48000 Hz.")
+        audio_analysis, audio_defects = analyze_audio(
+            video_path,
+            lufs_min=lufs_min,
+            lufs_max=lufs_max,
+            max_true_peak=max_true_peak,
+            max_silence_sec=max_silence_sec,
+        )
+        defects.extend(audio_defects)
 
     if v_dur <= 0 or v_dur > max_duration:
         defects.append(f"Duración {v_dur:.2f}s fuera de rango (0 < d <= {max_duration}s).")
     if a_stream and abs(v_dur - a_dur) > 0.5:
         defects.append(f"Desfase audio/video excesivo: video={v_dur:.2f}s, audio={a_dur:.2f}s.")
 
-    # Extraer evidencia visual
     qc_dir.mkdir(parents=True, exist_ok=True)
     f_start = qc_dir / "frame_01_start.png"
     f_mid = qc_dir / "frame_02_mid.png"
@@ -187,6 +316,7 @@ def run_qc(
             "duration_sec": round(v_dur, 3),
             "start_frame_luma": round(start_luma, 2),
         },
+        "audio_analysis": audio_analysis,
         "visual_evidence": {
             "contact_sheet": str(sheet),
             "frame_start": str(f_start),
@@ -209,7 +339,7 @@ def run_qc(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Valida un render con ffprobe y genera evidencia visual.")
+    parser = argparse.ArgumentParser(description="Valida un render con ffprobe/ffmpeg y genera evidencia visual.")
     parser.add_argument("--video", type=Path, required=True)
     parser.add_argument("--qc-dir", type=Path, required=True)
     parser.add_argument("--report", type=Path, required=True)
@@ -217,6 +347,10 @@ def main() -> int:
     parser.add_argument("--height", type=int, default=1920)
     parser.add_argument("--fps", type=int, default=30)
     parser.add_argument("--max-duration", type=float, default=180.0)
+    parser.add_argument("--lufs-min", type=float, default=-19.0)
+    parser.add_argument("--lufs-max", type=float, default=-10.0)
+    parser.add_argument("--max-true-peak", type=float, default=-1.0)
+    parser.add_argument("--max-silence-sec", type=float, default=3.0)
     parser.add_argument("--require", type=Path, action="append", default=[], help="Archivos extra que deben existir.")
     args = parser.parse_args()
 
@@ -229,6 +363,10 @@ def main() -> int:
         expected_fps=args.fps,
         max_duration=args.max_duration,
         required_files=args.require,
+        lufs_min=args.lufs_min,
+        lufs_max=args.lufs_max,
+        max_true_peak=args.max_true_peak,
+        max_silence_sec=args.max_silence_sec,
     )
     return 0 if report["verdict"] == "LISTO" else 2
 

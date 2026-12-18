@@ -4,12 +4,12 @@
 Modos:
   1. Nube (por defecto): usa `edge-tts` (envía el texto al servicio TTS de
      Microsoft y devuelve MP3 + marcas de tiempo exactas por palabra).
-  2. Offline mock (`--mock`): genera un tono suave WAV/MP3 sintético y marcas
-     de tiempo estimadas localmente sin conexión a internet (ideal para tests y
-     pruebas de render sin enviar texto a terceros).
+  2. Offline mock (`--mock`): genera audio sintético local (WAV o MP3 real vía
+     ffmpeg si la salida termina en .mp3) y marcas de tiempo estimadas sin
+     conexión a internet.
 
 Uso:
-    python3 scripts/tts_palabras.py texto.txt salida.mp3 palabras.json [voz] [rate]
+    python3 scripts/tts_palabras.py texto.txt salida.mp3 palabras.json [voz] [rate] [--lang es]
     python3 scripts/tts_palabras.py texto.txt salida.wav palabras.json --mock
 """
 
@@ -20,8 +20,12 @@ import math
 import re
 import struct
 import sys
+import tempfile
 import wave
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _common import get_lang_config, run_ffmpeg
 
 
 def _verify_audio_non_empty(audio_path: Path) -> None:
@@ -31,8 +35,12 @@ def _verify_audio_non_empty(audio_path: Path) -> None:
         )
 
 
-def synthesize_mock(text: str, audio_out: Path, words_out: Path, wps: float = 2.6) -> None:
-    """Genera audio local sintético (sin red) + palabras.json para pruebas."""
+def synthesize_mock(text: str, audio_out: Path, words_out: Path, wps: float = 2.6) -> Path:
+    """Genera audio local sintético (sin red) + palabras.json para pruebas.
+
+    Si `audio_out` termina en `.mp3`, codifica un MP3 real usando ffmpeg.
+    Si termina en otra extensión distinta de `.wav`, fuerza `.wav` con aviso claro.
+    """
     tokens = re.findall(r"\S+", text)
     if not tokens:
         raise ValueError("El texto de entrada está vacío.")
@@ -58,7 +66,6 @@ def synthesize_mock(text: str, audio_out: Path, words_out: Path, wps: float = 2.
     audio_out.parent.mkdir(parents=True, exist_ok=True)
     words_out.parent.mkdir(parents=True, exist_ok=True)
 
-    wav_path = audio_out if audio_out.suffix.lower() == ".wav" else audio_out.with_suffix(".wav")
     frames = bytearray()
     for i in range(n_samples):
         sec = i / sample_rate
@@ -66,18 +73,52 @@ def synthesize_mock(text: str, audio_out: Path, words_out: Path, wps: float = 2.
         val = int(32767 * env * math.sin(2 * math.pi * 220.0 * sec))
         frames.extend(struct.pack("<hh", val, val))
 
-    with wave.open(str(wav_path), "wb") as wf:
-        wf.setnchannels(2)
-        wf.setsampwidth(2)
-        wf.setframerate(sample_rate)
-        wf.writeframes(bytes(frames))
+    ext = audio_out.suffix.lower()
+    final_audio = audio_out
 
-    if wav_path != audio_out:
-        audio_out.write_bytes(wav_path.read_bytes())
+    if ext == ".wav":
+        with wave.open(str(final_audio), "wb") as wf:
+            wf.setnchannels(2)
+            wf.setsampwidth(2)
+            wf.setframerate(sample_rate)
+            wf.writeframes(bytes(frames))
+    elif ext == ".mp3":
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_wav = Path(tmp) / "mock.wav"
+            with wave.open(str(tmp_wav), "wb") as wf:
+                wf.setnchannels(2)
+                wf.setsampwidth(2)
+                wf.setframerate(sample_rate)
+                wf.writeframes(bytes(frames))
+            run_ffmpeg(
+                [
+                    "ffmpeg", "-y",
+                    "-i", str(tmp_wav),
+                    "-c:a", "libmp3lame",
+                    "-b:a", "192k",
+                    "-ar", "48000",
+                    "-ac", "2",
+                    str(final_audio),
+                ],
+                context="ffmpeg mock mp3",
+            )
+    else:
+        final_audio = audio_out.with_suffix(".wav")
+        print(
+            f"Aviso: extensión '{ext or '(sin extensión)'}' no soportada en --mock; "
+            f"se guardará como WAV en {final_audio}",
+            file=sys.stderr,
+        )
+        with wave.open(str(final_audio), "wb") as wf:
+            wf.setnchannels(2)
+            wf.setsampwidth(2)
+            wf.setframerate(sample_rate)
+            wf.writeframes(bytes(frames))
 
-    _verify_audio_non_empty(audio_out)
+    _verify_audio_non_empty(final_audio)
     words_out.write_text(json.dumps(words, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"OK [mock offline]: {audio_out} ({len(words)} palabras, {total_sec:.2f}s -> {words_out})")
+    print(f"OK [mock offline]: {final_audio} ({len(words)} palabras, {total_sec:.2f}s -> {words_out})")
+    return final_audio
 
 
 async def synthesize_edge_tts(
@@ -92,7 +133,7 @@ async def synthesize_edge_tts(
         import edge_tts
     except ImportError as exc:
         raise RuntimeError(
-            "Falta la dependencia 'edge-tts'. Instálala con: pip install edge-tts "
+            "Falta la dependencia 'edge-tts'. Instálala con: pip install -r requirements.txt "
             "(o usa --mock para pruebas 100% offline)."
         ) from exc
 
@@ -141,8 +182,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("text_file", type=Path, help="Archivo .txt con la locución.")
     parser.add_argument("audio_out", type=Path, help="Ruta de salida del audio (.mp3 o .wav).")
     parser.add_argument("words_out", type=Path, help="Ruta de salida del JSON de palabras.")
-    parser.add_argument("voice", nargs="?", default="es-MX-JorgeNeural", help="Voz de edge-tts.")
+    parser.add_argument("voice", nargs="?", default=None, help="Voz de edge-tts (si se omite, usa la de --lang).")
     parser.add_argument("rate", nargs="?", default="+0%", help="Velocidad de edge-tts (ej. +5%).")
+    parser.add_argument("--lang", default="es", help="Idioma por defecto para voz (es, en).")
     parser.add_argument(
         "--mock",
         action="store_true",
@@ -162,6 +204,9 @@ def main(argv: list[str] | None = None) -> int:
         print("Error: el archivo de texto está vacío.", file=sys.stderr)
         return 1
 
+    lang_cfg = get_lang_config(args.lang)
+    voice = args.voice or lang_cfg["default_voice"]
+
     if args.mock:
         synthesize_mock(text, args.audio_out, args.words_out)
     else:
@@ -170,7 +215,7 @@ def main(argv: list[str] | None = None) -> int:
                 text,
                 args.audio_out,
                 args.words_out,
-                voice=args.voice,
+                voice=voice,
                 rate=args.rate,
             )
         )

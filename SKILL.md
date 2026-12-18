@@ -7,9 +7,9 @@ description: 'Skill ejecutable (v3) para planear, guionizar, renderizar y valida
 Esta skill guía y ejecuta la producción de videos verticales (`1080×1920 @ 30fps`, de **30 s a 2:55 min**) con **producción local y servicios opcionales en la nube** (el renderizado, ensamblaje, historial y control de calidad corren en tu máquina; `edge-tts` es un servicio opcional en la nube de Microsoft que recibe el texto de la locución).
 
 **Alcance v3 (sólido y probado):**
-- **Estilo F — Explainer 2D Flat + Captions Karaoke con caja azul (`#2F6FED`)**: flujo ejecutable de punta a punta (`scripts/run_pipeline.py`, `tts_palabras.py`, `render_estilo_f.py`, `qc_check.py`) con validación previa de `script.json`, música opcional con *ducking*, historial `.video-viral/history.json` y pruebas automatizadas.
-- **Modo Clips IA Generativa (`9:16`)**: flujo para ficción, comedia o historias animadas generadas con **Veo / Google Flow / Kling / Sora** y ensambladas localmente con `scripts/concat_clips.py` + `scripts/qc_check.py`.
-- **Estilo D — 2D Noir por Partes (Remotion)**: plantilla editorial documentada para usuarios con Remotion/React.
+- **Estilo F — Explainer 2D Flat + Captions Karaoke con caja azul (`#2F6FED`)**: flujo ejecutable de punta a punta (`scripts/run_pipeline.py`, `tts_palabras.py`, `render_estilo_f.py`, `qc_check.py`) con alineación por timestamps reales (`words.json`), validación previa de `script.json`, música opcional con *ducking*, configuración de idioma (`--lang`), historial `.video-viral/history.json` y pruebas automatizadas.
+- **Modo Clips IA Generativa (`9:16`)**: flujo para ficción, comedia o historias animadas generadas con **Veo / Google Flow / Kling / Sora** y ensambladas localmente con `scripts/concat_clips.py` (`--plan`, `--history`, ducking opcional) + `scripts/qc_check.py`.
+- **Roadmap (aún sin plantilla ejecutable):** Estilo D (2D Noir en Remotion) y estilos 3D Low-Poly / POV Retro / Machinima.
 
 **No incluye** secretos, credenciales ni MCPs de publicación automática en redes sociales.
 
@@ -138,9 +138,10 @@ Consulta los tramos calibrados (bajo / medio / alto) para cada uno de los 6 pila
 
 ---
 
-## Plantilla Adicional Documentada: Estilo D (2D Noir en Remotion)
+## Roadmap (sin plantilla ejecutable todavía)
 
-Si ya tienes un proyecto de **Remotion**, puedes aplicar los mismos contratos JSON y `qc_check.py` a un formato 2D Noir (`1080×1920 @ 30fps`, narración en 2.ª persona, paleta negro + rojo carmesí + papel blanco contrastado).
+- **Estilo D — 2D Noir por Partes (Remotion):** los contratos JSON y `qc_check.py` son reutilizables, pero todavía **no** incluye plantilla ejecutable en el repositorio.
+- **Estilos 3D (True-Crime Low-Poly, POV Retro, Machinima 3D):** se añadirán solo cuando cuenten con scripts y pruebas reproducibles.
 
 ---
 

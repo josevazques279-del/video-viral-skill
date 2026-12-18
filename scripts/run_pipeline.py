@@ -12,23 +12,26 @@ Uso:
       [--history .video-viral/history.json] \
       [--allow-duplicate] \
       [--font /ruta/fuente.ttf] \
+      [--lang es] \
       [--mock-tts]
 """
 
 import argparse
-import datetime
 import json
-import re
 import subprocess
 import sys
 from pathlib import Path
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
-
-
-def slugify(text: str) -> str:
-    s = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
-    return s or "untitled"
+sys.path.insert(0, str(SCRIPTS_DIR))
+from _common import (
+    append_history_entry,
+    check_duplicate,
+    get_lang_config,
+    load_history,
+    run_ffmpeg,
+    slugify,
+)
 
 
 def validate_script_data(script_data: dict) -> list[str]:
@@ -72,40 +75,8 @@ def validate_script_data(script_data: dict) -> list[str]:
     return errors
 
 
-def load_history(history_path: Path) -> dict:
-    if not history_path.exists():
-        return {"schema_version": 1, "entries": []}
-    data = json.loads(history_path.read_text(encoding="utf-8"))
-    if isinstance(data, list):
-        return {"schema_version": 1, "entries": data}
-    data.setdefault("schema_version", 1)
-    data.setdefault("entries", [])
-    return data
-
-
-def check_duplicate(history: dict, title: str, slug: str) -> dict | None:
-    norm_title = title.strip().lower()
-    norm_slug = slug.strip().lower()
-    for entry in history.get("entries", []):
-        if (
-            str(entry.get("title", "")).strip().lower() == norm_title
-            or str(entry.get("slug", "")).strip().lower() == norm_slug
-        ):
-            return entry
-    return None
-
-
-def next_video_id(history: dict) -> str:
-    max_num = 0
-    for entry in history.get("entries", []):
-        m = re.match(r"^VV-(\d+)$", str(entry.get("id", "")))
-        if m:
-            max_num = max(max_num, int(m.group(1)))
-    return f"VV-{max_num + 1:03d}"
-
-
 def get_duration(media_path: Path) -> float:
-    out = subprocess.check_output(
+    proc = run_ffmpeg(
         [
             "ffprobe",
             "-v", "error",
@@ -113,15 +84,15 @@ def get_duration(media_path: Path) -> float:
             "-of", "default=noprint_wrappers=1:nokey=1",
             str(media_path),
         ],
-        text=True,
-    ).strip()
-    return float(out)
+        context="ffprobe duration",
+    )
+    return float(proc.stdout.strip())
 
 
 def mix_and_normalize_audio(voice_path: Path, out_wav: Path, music_path: Path | None = None) -> None:
     """Normaliza voz (y mezcla música opcional con ducking + fade-out) a -14 LUFS / -1.5 dBTP, 48 kHz estéreo."""
     if music_path is None:
-        subprocess.run(
+        run_ffmpeg(
             [
                 "ffmpeg", "-y",
                 "-i", str(voice_path),
@@ -130,9 +101,7 @@ def mix_and_normalize_audio(voice_path: Path, out_wav: Path, music_path: Path | 
                 "-ac", "2",
                 str(out_wav),
             ],
-            check=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            context="ffmpeg loudnorm voz",
         )
         return
 
@@ -153,7 +122,7 @@ def mix_and_normalize_audio(voice_path: Path, out_wav: Path, music_path: Path | 
         "loudnorm=I=-14:TP=-1.5:LRA=11[out]"
     )
 
-    subprocess.run(
+    run_ffmpeg(
         [
             "ffmpeg", "-y",
             "-i", str(voice_path),
@@ -165,9 +134,7 @@ def mix_and_normalize_audio(voice_path: Path, out_wav: Path, music_path: Path | 
             "-ac", "2",
             str(out_wav),
         ],
-        check=True,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        context="ffmpeg mezcla voz+música ducking",
     )
 
 
@@ -175,8 +142,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Pipeline ejecutable de punta a punta para Estilo F.")
     parser.add_argument("--script", type=Path, required=True, help="Archivo script.json de entrada.")
     parser.add_argument("--out-dir", type=Path, required=True, help="Directorio de salida del pipeline.")
-    parser.add_argument("--voice", default="es-MX-JorgeNeural", help="Voz edge-tts (si no se usa --mock-tts).")
+    parser.add_argument("--voice", default=None, help="Voz edge-tts (por defecto la de --lang).")
     parser.add_argument("--rate", default="+5%", help="Velocidad edge-tts.")
+    parser.add_argument("--lang", default="es", help="Idioma para voz y etiquetas UI (es, en).")
     parser.add_argument("--mock-tts", action="store_true", help="Usa TTS sintético offline en lugar de Microsoft edge-tts.")
     parser.add_argument("--music", type=Path, default=None, help="Archivo de música de fondo opcional (ducking + fade-out).")
     parser.add_argument("--history", type=Path, default=Path(".video-viral/history.json"), help="Ruta al historial anti-repetición.")
@@ -191,9 +159,11 @@ def main() -> int:
         print(f"Error: no existe {args.script}", file=sys.stderr)
         return 1
 
+    lang_cfg = get_lang_config(args.lang)
+    voice = args.voice or lang_cfg["default_voice"]
+
     script_data = json.loads(args.script.read_text(encoding="utf-8"))
 
-    # 0. Validación previa de script.json
     validation_errors = validate_script_data(script_data)
     if validation_errors:
         print("Error de validación en script.json:", file=sys.stderr)
@@ -205,7 +175,6 @@ def main() -> int:
     slug = str(script_data.get("slug") or slugify(title)).strip()
     style = str(script_data.get("style") or "F").strip()
 
-    # 0b. Chequeo anti-repetición en history.json
     history = load_history(args.history)
     existing = check_duplicate(history, title, slug)
     if existing and not args.allow_duplicate:
@@ -235,8 +204,9 @@ def main() -> int:
         str(narration_txt),
         str(raw_audio),
         str(words_json),
-        args.voice,
+        voice,
         args.rate,
+        "--lang", args.lang,
     ]
     if args.mock_tts:
         tts_cmd.append("--mock")
@@ -256,6 +226,7 @@ def main() -> int:
         "--width", str(args.width),
         "--height", str(args.height),
         "--fps", str(args.fps),
+        "--lang", args.lang,
     ]
     if args.font is not None:
         render_cmd.extend(["--font", str(args.font)])
@@ -280,18 +251,15 @@ def main() -> int:
     # 5. Registrar en history.json solo cuando QC termina en LISTO
     qc_report = json.loads(qc_report_path.read_text(encoding="utf-8"))
     if qc_report.get("verdict") == "LISTO":
-        new_entry = {
-            "id": next_video_id(history),
-            "date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "title": title,
-            "slug": slug,
-            "style": style,
-            "duration_sec": qc_report.get("metrics", {}).get("duration_sec", 0.0),
-            "video_path": str(final_mp4),
-        }
-        history["entries"].append(new_entry)
-        args.history.parent.mkdir(parents=True, exist_ok=True)
-        args.history.write_text(json.dumps(history, ensure_ascii=False, indent=2), encoding="utf-8")
+        new_entry = append_history_entry(
+            args.history,
+            history,
+            title=title,
+            slug=slug,
+            style=style,
+            duration_sec=qc_report.get("metrics", {}).get("duration_sec", 0.0),
+            video_path=final_mp4,
+        )
         print(f"Historial actualizado ({new_entry['id']}) -> {args.history}")
 
     print(f"\nPipeline completo OK:\n  Video: {final_mp4}\n  QC:    {qc_report_path}")
