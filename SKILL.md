@@ -61,21 +61,27 @@ python3 scripts/prep_puppets.py \
   --output ./my_sprites/human_idle_nomouth.png \
   --erase-mouth 0.445,0.342,0.085,0.032
 ```
-2. **Renderizar y validar con un comando** (usa por defecto los sprites IA 3D incluidos en `templates/estilo-a-duo/sprites/` o los tuyos con `--sprites-dir`):
+2. **Verificación visual obligatoria antes del render completo** (`--preview-only`):
 ```bash
-# Completo con 2 voces edge-tts + lip-sync (Rhubarb si está instalado o envolvente RMS) + lo-fi + QC
+# Genera preview_frame.png (1080x1920) para verificar que TÚ está sentado en la silla,
+# Claude apoyado en la mesa y la pantalla del iMac alineada al marco
+python3 scripts/render_estilo_a_duo.py \
+  --dialogue examples/demo_estilo_a_duo/dialogue.json \
+  --out-dir ./duo_out \
+  --preview-only
+```
+3. **Renderizar y validar con voces reales** (NUNCA uses `--mock-tts` en el render final; `--mock-tts` es exclusivo para pruebas offline):
+```bash
+# Completo 1080x1920 @ 30fps con 2 voces reales edge-tts, sidechain ducking, -14 LUFS,
+# monitor iMac vivo por screen_mode y QC automático (contact_sheet.png + 05_qc_report.json)
 python3 scripts/render_estilo_a_duo.py \
   --dialogue examples/demo_estilo_a_duo/dialogue.json \
   --out-dir ./duo_out \
   --history .video-viral/history.json
-
-# Modo prueba sin internet (audio sintético con 2 tonos distintos)
-python3 scripts/render_estilo_a_duo.py \
-  --dialogue examples/demo_estilo_a_duo/dialogue.json \
-  --out-dir ./duo_demo \
-  --mock-tts --width 540 --height 960 --fps 24
 ```
-3. **Render opcional en Remotion:** `render_estilo_a_duo.py` exporta `duo_timeline.json`, `duo_motion.json` y `audio/master.wav` compatibles directamente con `templates/estilo-a-duo/DuoPuppet.tsx` (visemas SVG clay-shaded + monitor con perspectiva).
+   - **Valores por defecto calibrados a `bg_desk.jpg`:** humano (`TÚ`) siempre sentado en la silla derecha (`h=0.36`, `cx=0.77`, `bottom=0.81`) con sombra de contacto; mascota IA (`Claude`) apoyada en la mesa izquierda-centro (`h=0.145`, `cx=0.285`, `bottom=0.678`) con sombra y *squash & stretch* por RMS; monitor iMac vivo (`600×440`) deformado en perspectiva con el mismo zoom del fondo y reflejo diagonal sutil (`screen_mode`: `error`, `terminal`, `checklist`, `progress`, `player`, `summary`, `cta`, `code`); pastillas HUD saneadas sin emojis rotos y subtítulos karaoke en `y ≈ 0.815 * H`.
+   - Al terminar, inspecciona `duo_out/qc/contact_sheet.png` y confirma `LISTO` con 0 defectos en `duo_out/05_qc_report.json`.
+4. **Render opcional en Remotion:** `render_estilo_a_duo.py` exporta `duo_timeline.json`, `duo_motion.json` y `audio/master.wav` compatibles directamente con `templates/estilo-a-duo/DuoPuppet.tsx` (visemas SVG clay-shaded + monitor con perspectiva).
 
 ---
 

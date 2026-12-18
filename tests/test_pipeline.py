@@ -835,6 +835,7 @@ class TestVideoViralSkill(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 0, msg=f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
             self.assertTrue((out_dir / "final.mp4").exists())
+            self.assertTrue((out_dir / "preview_frame.png").exists())
             self.assertTrue((out_dir / "duo_timeline.json").exists())
             self.assertTrue((out_dir / "duo_motion.json").exists())
             self.assertTrue((out_dir / "qc" / "contact_sheet.png").exists())
@@ -847,6 +848,21 @@ class TestVideoViralSkill(unittest.TestCase):
             self.assertEqual(len(hist["entries"]), 1)
             self.assertEqual(hist["entries"][0]["id"], "VV-001")
             self.assertEqual(hist["entries"][0]["style"], "A")
+
+            # Verificar saneamiento de emojis en HUD y constantes de composición calibradas
+            duo_mod = _load_script_module("render_estilo_a_duo", "render_estilo_a_duo.py")
+            cleaned = duo_mod.sanitize_hud_text("🚨 ALERTA ⚡ OK ✅")
+            self.assertNotIn("🚨", cleaned)
+            self.assertNotIn("⚡", cleaned)
+            self.assertNotIn("✅", cleaned)
+            self.assertIn("[ALERTA]", cleaned)
+            self.assertIn("[OK]", cleaned)
+            self.assertEqual(duo_mod.HUMAN_TARGET_H_FRAC, 0.36)
+            self.assertEqual(duo_mod.HUMAN_CENTER_X_FRAC, 0.77)
+            self.assertEqual(duo_mod.HUMAN_BOTTOM_Y_FRAC, 0.81)
+            self.assertEqual(duo_mod.AI_TARGET_H_FRAC, 0.145)
+            self.assertEqual(duo_mod.AI_CENTER_X_FRAC, 0.285)
+            self.assertEqual(duo_mod.AI_BOTTOM_Y_FRAC, 0.678)
 
 
 if __name__ == "__main__":

@@ -33,23 +33,28 @@ python3 scripts/prep_puppets.py \
   --erase-mouth 0.445,0.342,0.085,0.032
 ```
 
-### 3. Renderizar video completo (`scripts/render_estilo_a_duo.py`)
-El repo ya incluye un set de sprites 3D estilo Pixar listos en `templates/estilo-a-duo/sprites/` para correr sin generar imágenes primero, o pasa `--sprites-dir ./my_sprites` con tus imágenes nuevas:
+### 3. Composición calibrada, monitor vivo y render (`scripts/render_estilo_a_duo.py`)
+El repo ya incluye el set de sprites 3D estilo Pixar en `templates/estilo-a-duo/sprites/` con encuadre calibrado a `bg_desk.jpg` (`1080×1920 @ 30fps`):
+- **Humano (`TÚ`) sentado en la silla derecha:** `HUMAN_TARGET_H_FRAC=0.36`, `cx=0.77`, `bottom=0.81`, sombra suave `(0.77*W, 0.745*H)` radios `(0.135*W, 0.022*H)`. Mantiene el sprite sentado (`human_idle_nomouth.png`) todo el video animando solo lip-sync + bob/escala leve (salvo `--allow-standing-poses`).
+- **Mascota IA (`Claude`) apoyada en la mesa izquierda-centro:** `AI_TARGET_H_FRAC=0.145`, `cx=0.285`, `bottom=0.678`, sombra suave `(0.285*W, 0.670*H)` radios `(0.088*W, 0.014*H)`, *squash & stretch* sincronizado al RMS de su voz.
+- **Monitor iMac vivo (`600×440`) en perspectiva exacta:** deformado sobre `(258,761)`, `(597,782)`, `(606,1020)`, `(272,1062)` con el mismo `zoom` del fondo y reflejo diagonal sutil (`alpha ~16`). Configurable por turno con `screen_mode`: `error`, `terminal`, `checklist`, `progress`, `player`, `summary`, `cta` o `code`.
+- **Voz real y mezcla limpia:** nunca usar `--mock-tts` en el render final; 2 voces reales (`edge-tts`), recorte de silencios iniciales, música lo-fi con *sidechain ducking* y normalización `-14 LUFS / -1.5 dBTP` (`48 kHz`).
+- **HUD sin emojis rotos + subtítulos seguros:** saneamiento automático de emojis para DejaVu/Liberation y subtítulos karaoke en `y ≈ 0.815 * H`.
+- **Verificación visual obligatoria:**
 ```bash
-# Completo con 2 voces edge-tts + lip-sync + música lo-fi + QC automático
+# 1. Vista previa de encuadre antes del render completo
+python3 scripts/render_estilo_a_duo.py \
+  --dialogue examples/demo_estilo_a_duo/dialogue.json \
+  --out-dir ./duo_out --preview-only
+
+# 2. Render completo con 2 voces reales + sidechain ducking + QC automático
 python3 scripts/render_estilo_a_duo.py \
   --dialogue examples/demo_estilo_a_duo/dialogue.json \
   --out-dir ./duo_out \
   --history .video-viral/history.json
-
-# Con tus propios sprites IA y sin internet (--mock-tts)
-python3 scripts/render_estilo_a_duo.py \
-  --dialogue examples/demo_estilo_a_duo/dialogue.json \
-  --sprites-dir ./my_sprites \
-  --out-dir ./duo_custom \
-  --mock-tts
 ```
-- **Opcional Remotion:** `render_estilo_a_duo.py` exporta `duo_timeline.json`, `duo_motion.json` y `audio/master.wav`. Cópialos junto a `templates/estilo-a-duo/DuoPuppet.tsx` a tu proyecto Remotion para renderizar con monitor con perspectiva y visemas SVG clay-shaded (`npx remotion render DuoPuppet out.mp4`).
+- Inspecciona `duo_out/preview_frame.png` y `duo_out/qc/contact_sheet.png` para confirmar `LISTO` con 0 defectos.
+- **Opcional Remotion:** `render_estilo_a_duo.py` exporta `duo_timeline.json`, `duo_motion.json` y `audio/master.wav` compatibles con `templates/estilo-a-duo/DuoPuppet.tsx`.
 
 ---
 
