@@ -1,12 +1,61 @@
-# Catálogo de Estilos Visuales (A–G)
+# Catálogo Completo de Estilos Visuales (A–G + Clips IA)
 
-Guías de dirección de arte, cámara, captions y estructura. Los estilos **F** y **G** incluyen plantillas en `templates/`; el **F** además es 100 % ejecutable con `scripts/run_pipeline.py`. Los demás son guías de producción (sin plantilla ejecutable).
+Guías de dirección de arte, cámara, captions, estructura y pipelines ejecutables para todos los modos de `/video-viral`.
+- **100 % ejecutables hoy:** **Estilo A (Dúo con imágenes IA + lip-sync)**, **Estilo F (Explainer 2D Flat + caja azul karaoke)** y **Modo Clips IA Generativa**.
+- **Plantillas incluidas:** Remotion para **Estilo A** (`templates/estilo-a-duo/`) y **Estilo F** (`templates/estilo-f-remotion/`), y Three.js + Playwright para **Estilo G** (`templates/estilo-g-roblox/`).
+- **Guías de dirección completas:** **Estilo B**, **Estilo C**, **Estilo D** y **Estilo E (Motion & Art Suite)**.
 
 > Los nombres de cuentas (`@...`) son solo referencias de inspiración de estilo. No copies guiones ni estructuras literales.
 
-## Plantilla 1: True-Crime / Historias Reales 3D Low-Poly (Estilo `@moderniza.historias`)
+---
 
-Úsala para casos reales verificados (robos, cibercrimen, estafas, FBI, historia moderna) de 45s a 2:50 min:
+## Estilo A — Dúo Animado con Imágenes IA + Lip-Sync (`@daybi_ai` / Nano Banana Puppets)
+
+Diálogo ágil entre **2 personajes** (**TÚ** humano a la izquierda + **IA** robot/mascota a la derecha) con **imágenes generadas por IA estilo 3D Pixar / Clay**, recortadas a sprites transparentes (`prep_puppets.py`), animadas con **lip-sync por visemas** (Rhubarb Lip Sync o envolvente RMS), rebote del robot sincronizado a su voz, tarjeta HUD superior y subtítulos karaoke por hablante.
+
+### 1. Cómo crear tus propias imágenes con IA (Nano Banana / Imagen / Flux)
+Genera 5 imágenes coherentes (1 fondo vacío + 4 sprites sobre fondo verde chroma sólido `#00FF00` para recortar sin artefactos):
+- **Fondo (`bg_desk.jpg`, 9:16):** *"3D Pixar-style cozy nighttime coding studio desk, empty desk without characters, glowing iMac monitor showing colorful code, yellow sticky note on desk, soft cyan and violet rim light, warm desk lamp, 9:16 vertical."*
+- **Humano normal (`human_idle`, 3:4):** *"3D Pixar/clay stylized young developer with glasses and black hoodie with white drawstrings, waist-up, facing slightly right, neutral closed smile, studio lighting, isolated on solid flat pure chroma green background #00FF00, no shadows on background."*
+- **Humano sorprendido (`human_shock`, 3:4):** misma ficha visual fija, manos a la cabeza / expresión de shock, fondo `#00FF00`.
+- **Humano riendo (`human_laugh`, 3:4):** misma ficha visual fija, risa natural, fondo `#00FF00`.
+- **Mascota IA (`claude` / `ai`, 1:1):** *"3D Pixar/clay cute cubic AI robot mascot with glowing white eyes, cyan-violet chest emblem, floating orbital ring, isolated on solid flat pure chroma green background #00FF00."*
+
+### 2. Recortar sprites y borrar boca estática (`scripts/prep_puppets.py`)
+```bash
+# Quitar fondo verde #00FF00 en lote
+python3 scripts/prep_puppets.py --input-dir ./raw_ai_images --output-dir ./my_sprites
+
+# Crear versión sin boca estática para lip-sync por visemas
+python3 scripts/prep_puppets.py \
+  --input ./raw_ai_images/human_idle.jpg \
+  --output ./my_sprites/human_idle_nomouth.png \
+  --erase-mouth 0.445,0.342,0.085,0.032
+```
+
+### 3. Renderizar video completo (`scripts/render_estilo_a_duo.py`)
+El repo ya incluye un set de sprites 3D estilo Pixar listos en `templates/estilo-a-duo/sprites/` para correr sin generar imágenes primero, o pasa `--sprites-dir ./my_sprites` con tus imágenes nuevas:
+```bash
+# Completo con 2 voces edge-tts + lip-sync + música lo-fi + QC automático
+python3 scripts/render_estilo_a_duo.py \
+  --dialogue examples/demo_estilo_a_duo/dialogue.json \
+  --out-dir ./duo_out \
+  --history .video-viral/history.json
+
+# Con tus propios sprites IA y sin internet (--mock-tts)
+python3 scripts/render_estilo_a_duo.py \
+  --dialogue examples/demo_estilo_a_duo/dialogue.json \
+  --sprites-dir ./my_sprites \
+  --out-dir ./duo_custom \
+  --mock-tts
+```
+- **Opcional Remotion:** `render_estilo_a_duo.py` exporta `duo_timeline.json`, `duo_motion.json` y `audio/master.wav`. Cópialos junto a `templates/estilo-a-duo/DuoPuppet.tsx` a tu proyecto Remotion para renderizar con monitor con perspectiva y visemas SVG clay-shaded (`npx remotion render DuoPuppet out.mp4`).
+
+---
+
+## Estilo B — True-Crime / Historias Reales 3D Low-Poly (`@moderniza.historias`)
+
+Úsalo para casos reales verificados (robos, cibercrimen, estafas, FBI, historia moderna) de 45s a 2:50 min:
 - **Arte 3D Flat-Shaded Low-Poly (Blender / Three.js + Remotion):** geometría poligonal facetada sin texturas fotorrealistas (personajes low-poly con cabello en bloques, ojos circulares, cejas rectangulares, sudadera/camisa/chamarra `FBI`; rascacielos, escritorios con monitor CRT, racks de servidores, casas suburbanas, patrullas nocturnas con torretas parpadeantes).
 - **Cámara y Ritmo:** movimiento 3D continuo (inclinaciones contrapicadas entre edificios, paneos orbitales tras el personaje, zoom-in directo a pantallas CRT o chats IRC) + partículas/arcos emisivos 3D (tráfico de ataques, líneas de triangulación roja en mapa mundial). Cortes cada **1.5–3s**.
 - **Paleta Cyber-Thriller:** azul marino/carbón nocturno + **rojo/ámbar alerta** (ataques, rastreo FBI) + **azul/morado eléctrico** + **verde neón** (terminal/LEDs) + **amarillo oro** (ventanas, badges y palabras clave).
@@ -15,9 +64,9 @@ Guías de dirección de arte, cámara, captions y estructura. Los estilos **F** 
 
 ---
 
-## Plantilla 2: Relatos Cotidianos / Leyendas Urbanas 3D Retro POV 1.ª Persona (Estilo `@chistorias.alch`)
+## Estilo C — Relatos Cotidianos / Leyendas Urbanas 3D Retro POV 1.ª Persona (`@chistorias.alch`)
 
-Úsala para anécdotas de barrio, leyendas urbanas, suspenso paranormal o relatos cotidianos serializados:
+Úsalo para anécdotas de barrio, leyendas urbanas, suspenso paranormal o relatos cotidianos serializados:
 - **Estilo Visual 3D Retro Low-Poly (POV 1.ª Persona):** animación 3D cartoon estilizada con sombreado plano (*"modo retro"*), ambientada en escenarios cotidianos reconocibles (tienda de abarrotes con cortina metálica medio abierta, lluvia vertical nocturna, letreros *"HOY NO FÍO, MAÑANA SÍ"*, caja registradora verde de 7 segmentos, productos en mostrador).
 - **Movimiento y Cámara:** POV en 1.ª persona con gestos simples por keyframes (manos alcanzando el mostrador, monedero, bolsa translúcida) + paneos suaves de cámara POV hacia un testigo lateral + primer plano de pantalla de celular al final.
 - **Subtítulos Codificados por Color de Hablante:** centrados en tercio medio-inferior, sans-serif negrita con contorno negro grueso:
@@ -32,33 +81,53 @@ Guías de dirección de arte, cámara, captions y estructura. Los estilos **F** 
 
 ---
 
-## Plantilla 3: Historias de Suspenso 2D Noir por Partes (Estilo `@darklabs1` en Remotion)
+## Estilo D — Historias de Suspenso 2D Noir por Partes en Remotion (`@darklabs1`)
 
-Úsala para thrillers tecnológicos, casos reales documentados o ficción por partes (35s cortos o **2:00–2:55 min** por episodio):
-- **Motor:** **Remotion** (`tu proyecto Remotion`, `1080×1920 @ 30fps`, física `spring()` e `interpolate()`, `<Audio>` sincronizado).
+Úsalo para thrillers tecnológicos, casos reales documentados o ficción por partes (35s cortos o **2:00–2:55 min** por episodio):
+- **Motor:** **Remotion** (`1080×1920 @ 30fps`, física `spring()` e `interpolate()`, `<Audio>` sincronizado).
 - **Narración en 2.ª persona (`tú`):** banner superior rojo (`PARTE X / TÍTULO`), paleta negro profundo + rojo carmesí neón + **documentos en papel blanco contrastado** (contratos, expedientes DOJ/FBI, borradores de noticia) + UI diegética (chats, alertas bancarias, mapas de nodos) + subtítulos progresivos gris→blanco en tercio superior + cliffhanger con pregunta de debate.
 
 ---
 
-## Plantilla 4: Explainer 2D Flat + Captions Karaoke con Caja Azul (Estilo F, `@el_archivo_sagrado`)
+## Estilo E — Motion & Art Suite (Formato Libre)
 
-- **Medio:** SVG/React en **Remotion** (`tu proyecto Remotion`), 1080×1920 @30 fps. Sin IA de video, sin 3D.
-- **Paleta:** atardecer `#1F1247→#B83B35→#F49E4C`, día `#1E4C9C→#7FB5E6`, noche `#0E1530`, plano `#1A56B0`, cedro `#8C582B`, pasto `#2F5E2E–#4E7A34`, acento amarillo `#F2C94C`, X roja `#D92B2B`, selección `#2F6FED`.
-- **Captions:** HTML overlay a `top≈330 px`, sans geométrica bold 72 px, 1–6 palabras por tarjeta; palabra pronunciada `#FFF`, pendiente `rgba(255,255,255,.45)`; en palabras clave caja azul translúcida con 8 manijas blancas + círculo de rotación (ver `Caption` en la plantilla).
-- **Ritmo:** cambio de viñeta cada 2–4 s con hard cut + push-in lento (zoom 1→1.06); props con animación propia (X que se dibuja, plano que se desenrolla, chispas doradas, lluvia).
-- **Estructura:** hook con pregunta + dato contraintuitivo → "para entenderlo hay que volver al principio" → datos con comparaciones modernas (135 m = campo de fútbol) → sin herramientas modernas (X roja) → clímax con versículo/cita → cliffhanger "Parte 2".
-- **Voz:** `edge-tts` `es-MX-JorgeNeural` con `WordBoundary` → `scripts/tts_palabras.py texto.txt salida.mp3 palabras.json [voz] [rate]` da tiempos por palabra para sincronizar captions y escenas.
-- **Plantilla lista:** `templates/estilo-f-remotion/EstiloF.tsx` (copiar a `remotion-studio/src/`, mp3 en `public/estiloF.mp3`, JSON de palabras en `src/estiloF_words.json`, registrar `<Composition id="EstiloF" …/>` en `Root.tsx`). Ajustar `SIZES` (palabras por tarjeta), `BOX` (palabras con caja) y `SC` (tiempos de escena).
-- **Render:** `cd tu proyecto Remotion && npx remotion render EstiloF out.mp4 --codec=h264 --crf=20 --concurrency=2`.
-- **Anti-bug:** nunca dibujar captions como `<text>` SVG con ancho estimado (se encima); usar HTML flex-wrap.
+Para piezas fuera de las plantillas A–D/F/G, activa únicamente las **1–3 herramientas** que ese video necesita (Regla Zero-Bloat):
 
-## Plantilla 5: Machinima Roblox 3D "En tu pueblo" (Estilo G, `@custerkbloxy`)
-
-- **Medio:** three.js + RoundedBox (personajes R6: torso 2×2×1, brazos/piernas 1×2×1, cabeza cilíndrica con **cara-decal** de canvas: feliz/asustado/triste) renderizado con **Playwright + SwiftShader** (sin GPU) → ffmpeg. Plantilla: `templates/estilo-g-roblox/scene.html` + `render.mjs` (copiar a una carpeta, ajustar rutas `root`/`three`). Se renderiza a 720×1280 @24 fps y se escala a 1080×1920.
-- **Luz/colores:** cielo `#0A6FE0→#9FD2FF`, pasto `#3CD119` con franjas, casas `#F28C28/#7ED957/#C78DF0` con techo `#D9532F`, espuma de tsunami = esferas blancas `#E6EEF2` sobre pared `#0099CC`; hemisférica + direccional con sombras; tone mapping ACES.
-- **Reparto:** Cúster (blanco, gorro verde `#0A8A1F`, corbata roja), cantante rosa `#D81B8A`, futbolista #7 (camiseta rayada `#168339`/blanco, short rojo), artista (boina roja, overol morado), extras de colores.
-- **Estructura (tiempo):** 0–3.5 s desastre en frío → 3.5–7.3 s tarjeta de créditos negra (gris `#B0B0B0` / nombres `#DCDCDC`) → viñetas de sueños (marcador `1 - 0` dorado) → montaje paso del tiempo (calendario `ENERO`, reloj LED verde, polvo, cajón) → **pullback de grúa** que revela set (truss, focos, pantalla verde `#00B814`, cámara `● REC`, cartel `GANASTE`) → final con pueblo celebrando. Caption de post: `EN TU PUEBLO 🤔`.
-- **Sin subtítulos quemados.** Voz con tono cómico-melancólico (`tts_palabras.py`), música suave debajo.
-- **Cuidados:** `PCFSoftShadowMap` ya no existe en three reciente (usa PCF); 1 s/frame aprox. en 2 CPUs → 28 s ≈ 12 min; ocultar objetos por escena con flags de visibilidad en `window.render(t)` (función determinista de `t`).
+| Necesidad | Motor / Skill recomendada | Cuándo usarla |
+| :--- | :--- | :--- |
+| **Motion Graphics & Texto Cinético** | `bang-motion`, `gsap`, `motion` | Openers, promos, bumpers, tipografía cinética y explainers en navegador. |
+| **Pinturas Animadas (35 estilos)** | `huashu-art-motion` | Escenas convertidas en pinturas en movimiento en código (óleo, acuarela, Bauhaus, pixel art). |
+| **Dibujo Trazo por Trazo (83 estilos)** | `claude-drawing-skill`, `line-art-animation` | Ilustraciones que se dibujan solas trazo a trazo en código sin modelo de imagen. |
+| **Collage Documental (Vox)** | `vox-director` o Remotion | Videos documentales estilo recorte de papel con voz + música. |
+| **Cortos y Promos de Producto** | `lemo-opuscar`, `video-shotcraft` | Cortos cinematográficos en código o promos con shot cards y beat sync. |
+| **Ciencia, Física y Pixel VFX** | `manim`, `pixelfx`, `matter-js`, `three.quarks` | Gráficas matemáticas, VFX pixel art, física 2D/3D y partículas. |
+| **Diagramas e Isométricos** | `anatomy`, `anatomy-reveal`, `hairline-create` | Despieces de productos, figuras técnicas isométricas interactivas y renders de reveal. |
 
 ---
+
+## Estilo F — Explainer 2D Flat + Captions Karaoke con Caja Azul (`@el_archivo_sagrado`)
+
+- **Ejecutable 100 %:** `python3 scripts/run_pipeline.py --script examples/demo_estilo_f/script.json --out-dir ./out`
+- **Plantilla Remotion:** `templates/estilo-f-remotion/EstiloF.tsx` (SVG/React en Remotion, 1080×1920 @ 30fps).
+- **Paleta:** atardecer `#1F1247→#B83B35→#F49E4C`, día `#1E4C9C→#7FB5E6`, noche `#0E1530`, plano `#1A56B0`, cedro `#8C582B`, pasto `#2F5E2E–#4E7A34`, acento amarillo `#F2C94C`, X roja `#D92B2B`, selección `#2F6FED`.
+- **Captions:** overlay a `top≈330 px`, sans geométrica bold 72 px, 1–6 palabras por tarjeta; palabra pronunciada `#FFF`, pendiente `rgba(255,255,255,.45)`; en palabras clave **caja azul de editor** (`#2F6FED`, 8 manijas blancas + círculo de rotación).
+- **Ritmo:** cambio de viñeta cada 2–4 s con hard cut + push-in lento (zoom 1→1.06); props con animación propia (X roja, plano, checklist).
+- **Voz:** `edge-tts` `es-MX-JorgeNeural` con `WordBoundary` (`scripts/tts_palabras.py`).
+- **Anti-bug:** nunca dibujar captions como `<text>` SVG con ancho estimado (se encima); usar HTML flex-wrap o medición exacta de líneas.
+
+---
+
+## Estilo G — Machinima Roblox 3D "En tu pueblo" (`@custerkbloxy`)
+
+- **Medio:** `three.js` + `RoundedBox` (personajes R6: torso 2×2×1, brazos/piernas 1×2×1, cabeza cilíndrica con **cara-decal** de canvas: feliz/asustado/triste) renderizado con **Playwright + SwiftShader** (sin GPU) → `ffmpeg`.
+- **Plantilla:** `templates/estilo-g-roblox/scene.html` + `render.mjs` (renderiza a 720×1280 @ 24 fps y escala a 1080×1920).
+- **Luz/colores:** cielo `#0A6FE0→#9FD2FF`, pasto `#3CD119` con franjas, casas `#F28C28/#7ED957/#C78DF0` con techo `#D9532F`, espuma de tsunami = esferas blancas `#E6EEF2` sobre pared `#0099CC`; hemisférica + direccional con sombras; tone mapping ACES.
+- **Estructura:** 0–3.5 s desastre en frío → 3.5–7.3 s tarjeta de créditos negra → viñetas de sueños (marcador `1 - 0` dorado) → montaje paso del tiempo (calendario, reloj LED verde) → **pullback de grúa** que revela set (`● REC`, pantalla verde `#00B814`, cartel `GANASTE`) → final con pueblo celebrando.
+- **Sin subtítulos quemados.** Texto solo diegético.
+
+---
+
+## Modo Clips IA Generativa (`9:16` — Veo / Google Flow / Kling / Sora)
+
+- **Ejecutable 100 %:** `scripts/concat_clips.py --plan 04_clips_plan.json --out output/final.mp4`
+- Ficha visual fija (`character_bible`), clips de 6–10 s encadenando último fotograma → primer fotograma del clip siguiente, normalización `1080×1920 @ 30fps`, ducking de música y `-14 LUFS / -1.5 dBTP`.

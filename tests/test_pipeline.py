@@ -768,6 +768,86 @@ class TestVideoViralSkill(unittest.TestCase):
             )
             self.assertEqual(p_duck.returncode, 0, msg=p_duck.stderr)
 
+    def test_prep_puppets_chroma_key_and_mouth_erase(self) -> None:
+        """prep_puppets.py quita fondo verde #00FF00, recorta y borra boca para lip-sync."""
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            raw_img = tmp_path / "raw_char.png"
+            out_img = tmp_path / "char_nomouth.png"
+
+            im = Image.new("RGB", (200, 200), (0, 255, 0))
+            for y in range(40, 160):
+                for x in range(60, 140):
+                    im.putpixel((x, y), (220, 175, 145))
+            # Boca oscura en el centro-arriba del sprite
+            for y in range(80, 90):
+                for x in range(90, 110):
+                    im.putpixel((x, y), (40, 10, 10))
+            im.save(raw_img)
+
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPTS_DIR / "prep_puppets.py"),
+                    "--input", str(raw_img),
+                    "--output", str(out_img),
+                    "--pad", "4",
+                    "--erase-mouth", "0.50,0.38,0.18,0.08",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+            self.assertTrue(out_img.exists())
+            res = Image.open(out_img).convert("RGBA")
+            self.assertLess(res.width, 200)
+            self.assertEqual(res.getpixel((0, 0))[3], 0)
+            # Centro del personaje sigue opaco
+            self.assertGreater(res.getpixel((res.width // 2, res.height // 2))[3], 200)
+
+    def test_estilo_a_duo_end_to_end_render_and_qc(self) -> None:
+        """render_estilo_a_duo.py genera video Dúo con sprites IA, lip-sync, QC LISTO y registro en history.json."""
+        duo_dialogue = REPO_ROOT / "examples" / "demo_estilo_a_duo" / "dialogue.json"
+        self.assertTrue(duo_dialogue.exists())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            out_dir = tmp_path / "duo_run"
+            history_file = tmp_path / "history.json"
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPTS_DIR / "render_estilo_a_duo.py"),
+                    "--dialogue", str(duo_dialogue),
+                    "--out-dir", str(out_dir),
+                    "--history", str(history_file),
+                    "--mock-tts",
+                    "--width", "360",
+                    "--height", "640",
+                    "--fps", "15",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, msg=f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
+            self.assertTrue((out_dir / "final.mp4").exists())
+            self.assertTrue((out_dir / "duo_timeline.json").exists())
+            self.assertTrue((out_dir / "duo_motion.json").exists())
+            self.assertTrue((out_dir / "qc" / "contact_sheet.png").exists())
+
+            qc = json.loads((out_dir / "05_qc_report.json").read_text(encoding="utf-8"))
+            self.assertEqual(qc["verdict"], "LISTO", msg=qc)
+            self.assertEqual(qc["defects"], [])
+
+            hist = json.loads(history_file.read_text(encoding="utf-8"))
+            self.assertEqual(len(hist["entries"]), 1)
+            self.assertEqual(hist["entries"][0]["id"], "VV-001")
+            self.assertEqual(hist["entries"][0]["style"], "A")
+
 
 if __name__ == "__main__":
     unittest.main()

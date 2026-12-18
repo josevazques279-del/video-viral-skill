@@ -1,17 +1,31 @@
 ---
 name: video-viral
-description: 'Skill ejecutable (v3) para planear, guionizar, renderizar y validar videos cortos verticales (30s–2:55 min) en Estilo F (Explainer 2D Flat + Captions Karaoke) y Modo Clips IA Generativa (Veo/Kling/Sora ensamblados con ffmpeg). Producción local con servicios opcionales en la nube (edge-tts), rúbrica calibrada de potencial creativo (0–95%), QC automatizado con ffprobe, historial anti-repetición, reglas de fuentes para casos reales y soporte en sesión única o con subagentes opcionales.'
+description: 'Skill ejecutable (v3.2) para planear, guionizar, renderizar y validar videos cortos verticales (30s–2:55 min) con todos los 7 estilos (A–G) + Modo Clips IA: Estilo A Dúo Animado con imágenes IA + lip-sync (ejecutable + plantilla Remotion), Estilo B True-Crime 3D Low-Poly, Estilo C POV Retro 1.ª Persona, Estilo D Suspenso 2D Noir Remotion, Estilo E Motion & Art Suite, Estilo F Explainer 2D Flat + Captions Karaoke caja azul (ejecutable + plantilla Remotion), Estilo G Machinima Roblox 3D (plantilla Three.js) y Clips IA Generativa (Veo/Kling/Sora). Incluye QC automatizado con ffprobe, rúbrica calibrada (0–95%), historial anti-repetición y ejecución en sesión única o con subagentes.'
 ---
-# Video Viral (v3) — Flujo Ejecutable de Videos Cortos Verticales
+# Video Viral (v3.2) — Flujo Completo de Videos Cortos Verticales (Estilos A–G + Clips IA)
 
 Esta skill guía y ejecuta la producción de videos verticales (`1080×1920 @ 30fps`, de **30 s a 2:55 min**) con **producción local y servicios opcionales en la nube** (el renderizado, ensamblaje, historial y control de calidad corren en tu máquina; `edge-tts` es un servicio opcional en la nube de Microsoft que recibe el texto de la locución).
 
-**Alcance v3 (sólido y probado):**
-- **Estilo F — Explainer 2D Flat + Captions Karaoke con caja azul (`#2F6FED`)**: flujo ejecutable de punta a punta (`scripts/run_pipeline.py`, `tts_palabras.py`, `render_estilo_f.py`, `qc_check.py`) con alineación por timestamps reales (`words.json`), validación previa de `script.json`, música opcional con *ducking*, configuración de idioma (`--lang`), historial `.video-viral/history.json` y pruebas automatizadas.
-- **Modo Clips IA Generativa (`9:16`)**: flujo para ficción, comedia o historias animadas generadas con **Veo / Google Flow / Kling / Sora** y ensambladas localmente con `scripts/concat_clips.py` (`--plan`, `--history`, ducking opcional) + `scripts/qc_check.py`.
-- **Roadmap (aún sin plantilla ejecutable):** Estilo D (2D Noir en Remotion) y estilos 3D Low-Poly / POV Retro / Machinima.
-
 **No incluye** secretos, credenciales ni MCPs de publicación automática en redes sociales.
+
+---
+
+## Regla de Arranque: Elegir Estilo Visual (7 Modos A–G + Clips IA)
+
+Cuando el usuario ejecute `/video-viral` sin especificar el estilo visual, ofrece estos **modos** (guías completas en [`references/estilos.md`](references/estilos.md)):
+
+| Estilo | Modo | Soporte en este repo |
+| :-: | :--- | :--- |
+| **A** | **Dúo Animado con Imágenes IA + Lip-Sync** (TÚ + IA, estilo `@daybi_ai` / Nano Banana Puppets) | **Ejecutable** (`scripts/prep_puppets.py` + `scripts/render_estilo_a_duo.py`) + sprites listos y plantilla Remotion (`templates/estilo-a-duo/`) |
+| **B** | **True-Crime / Historias Reales 3D Low-Poly** (estilo `@moderniza.historias`) | Guía de dirección completa |
+| **C** | **Relatos Cotidianos / Leyendas Urbanas 3D Retro POV 1.ª Persona** (estilo `@chistorias.alch`) | Guía de dirección completa |
+| **D** | **Historias de Suspenso 2D Noir por Partes** (estilo `@darklabs1`, Remotion) | Guía de dirección completa |
+| **E** | **Motion & Art Suite (Formato Libre)** (tipografía cinética, pinturas animadas, dibujo trazo por trazo, collage Vox, Manim, pixel VFX, isométricos) | Guía de orquestación Zero-Bloat |
+| **F** | **Explainer 2D Flat + Captions Karaoke con caja azul `#2F6FED`** (estilo `@el_archivo_sagrado`) | **Ejecutable** (`scripts/run_pipeline.py`) + plantilla Remotion (`templates/estilo-f-remotion/`) |
+| **G** | **Machinima Roblox 3D "En tu pueblo"** (estilo `@custerkbloxy`) | Plantilla Three.js + Playwright (`templates/estilo-g-roblox/`) |
+| **Clips IA** | **Clips IA Generativa (`9:16` — Veo / Google Flow / Kling / Sora)** | **Ejecutable** (`scripts/concat_clips.py`) |
+
+Todos los estilos pasan por las mismas 6 etapas, el mismo QC (`scripts/qc_check.py`) y el mismo historial anti-repetición (`.video-viral/history.json`).
 
 ---
 
@@ -29,13 +43,43 @@ No todos los agentes soportan crear subagentes. Esta skill define **dos modos eq
 | **1** | **Investigación (`outlier-hunter`)** | Revisa `.video-viral/history.json` para evitar repetición y analiza principios abstractos de ritmo/gancho en el nicho (sin copiar guiones ni estructuras literales). | `01_research_brief.json` |
 | **2** | **Guion (`scriptwriter`)** | Redacta el guion escena por escena con 2 ganchos A/B, `verified_facts` con `source_url`, `dramatization_notes`, props visuales y palabras clave. | `02_script_vN.json` |
 | **3** | **Evaluación editorial (`script-judge`)** | Evalúa con la **Rúbrica calibrada de potencial creativo (0–95%)** (`references/subagents_prompts.md`) y audita fuentes. Si saca `< 85%` o falta fuente verificable → `REHACER` *(máx. 3 rondas)*. | `03_script_review_vN.json` (`APROBADO` / `REHACER`) |
-| **4** | **Producción (`video-producer`)** | Solo arranca tras `APROBADO`. Ejecuta `scripts/run_pipeline.py` (Estilo F) o `scripts/concat_clips.py` (Modo Clips IA). | `output/final.mp4` |
+| **4** | **Producción (`video-producer`)** | Solo arranca tras `APROBADO`. Ejecuta `scripts/render_estilo_a_duo.py` (Estilo A), `scripts/run_pipeline.py` (Estilo F), `scripts/concat_clips.py` (Clips IA) o el motor del estilo elegido (B/C/D/E/G). | `output/final.mp4` |
 | **5** | **Control de calidad (`video-qc-director`)** | Ejecuta `scripts/qc_check.py` (archivos, resolución, fps, códecs, audio, duración y luma inicial) y genera `contact_sheet.png` + 3 frames clave para inspección visual manual. | `05_qc_report.json` (`LISTO` / `CORREGIR`, máx. 3 rondas) |
 | **6** | **Paquete de lanzamiento (`launch-analyst`)** | Solo arranca tras `LISTO`. Extrae portada, redacta caption + CTA + hashtags para subida manual y confirma el registro `VV-XXX` en `.video-viral/history.json`. | `06_launch_pack.json` + `history.json` |
 
 ---
 
-## Flujo 1: Estilo F Ejecutable (Explainer 2D Flat + Captions Karaoke)
+## Flujo 1: Estilo A Ejecutable — Dúo con Imágenes IA + Lip-Sync (`render_estilo_a_duo.py`)
+
+Permite producir videos tipo **TÚ + IA** con imágenes 3D estilo Pixar/Clay generadas por IA (Nano Banana / Imagen / Flux), recortadas a sprites transparentes y animadas con lip-sync, 2 voces distintas, rebote del robot IA, tarjeta HUD superior y subtítulos karaoke por hablante:
+
+1. **Generar imágenes nuevas (opcional):** si quieres personajes o fondos personalizados, genera 1 fondo vacío `9:16` (`bg_desk.jpg`) y los personajes sobre fondo verde chroma sólido `#00FF00` (prompts exactos en [`references/estilos.md`](references/estilos.md#estilo-a--dúo-animado-con-imágenes-ia--lip-sync-daybi_ai--nano-banana-puppets)) y recórtalos con:
+```bash
+python3 scripts/prep_puppets.py --input-dir ./raw_ai --output-dir ./my_sprites
+python3 scripts/prep_puppets.py \
+  --input ./raw_ai/human_idle.jpg \
+  --output ./my_sprites/human_idle_nomouth.png \
+  --erase-mouth 0.445,0.342,0.085,0.032
+```
+2. **Renderizar y validar con un comando** (usa por defecto los sprites IA 3D incluidos en `templates/estilo-a-duo/sprites/` o los tuyos con `--sprites-dir`):
+```bash
+# Completo con 2 voces edge-tts + lip-sync (Rhubarb si está instalado o envolvente RMS) + lo-fi + QC
+python3 scripts/render_estilo_a_duo.py \
+  --dialogue examples/demo_estilo_a_duo/dialogue.json \
+  --out-dir ./duo_out \
+  --history .video-viral/history.json
+
+# Modo prueba sin internet (audio sintético con 2 tonos distintos)
+python3 scripts/render_estilo_a_duo.py \
+  --dialogue examples/demo_estilo_a_duo/dialogue.json \
+  --out-dir ./duo_demo \
+  --mock-tts --width 540 --height 960 --fps 24
+```
+3. **Render opcional en Remotion:** `render_estilo_a_duo.py` exporta `duo_timeline.json`, `duo_motion.json` y `audio/master.wav` compatibles directamente con `templates/estilo-a-duo/DuoPuppet.tsx` (visemas SVG clay-shaded + monitor con perspectiva).
+
+---
+
+## Flujo 2: Estilo F Ejecutable (Explainer 2D Flat + Captions Karaoke)
 
 Con un guion válido (`script.json`), todo el pipeline técnico corre con un solo comando:
 
@@ -61,7 +105,7 @@ python3 scripts/run_pipeline.py \
 
 ---
 
-## Flujo 2: Modo Clips IA Generativa (`9:16` — Veo / Google Flow / Kling / Sora)
+## Flujo 3: Modo Clips IA Generativa (`9:16` — Veo / Google Flow / Kling / Sora)
 
 Úsalo para **ficción, comedia o historias animadas** donde el Estilo F vectorial flat no aplica:
 
@@ -102,36 +146,13 @@ python3 scripts/run_pipeline.py \
 ```
 
 ### Ensamblaje local y QC (`scripts/concat_clips.py`)
-Una vez descargados los clips `.mp4`, únelos, normaliza a `1080×1920 @ 30fps` (`h264/yuv420p`, `aac 48 kHz`), mezcla música opcional y normaliza el audio a `-14 LUFS / -1.5 dBTP`:
-
 ```bash
 python3 scripts/concat_clips.py \
-  --clips clips/clip_01.mp4 clips/clip_02.mp4 \
+  --plan 04_clips_plan.json \
   --music ./musica_fondo.mp3 \
+  --history .video-viral/history.json \
   --out output/final.mp4
-
-python3 scripts/qc_check.py \
-  --video output/final.mp4 \
-  --qc-dir output/qc \
-  --report output/05_qc_report.json
 ```
-
----
-
-## Catálogo de Estilos Visuales (A–G)
-
-Elige el estilo antes de guionizar. Detalles completos en [`references/estilos.md`](references/estilos.md):
-
-| Estilo | Modo | Soporte en este repo |
-| :-: | :--- | :--- |
-| **A** | True-Crime / Historias reales 3D Low-Poly | Guía de dirección |
-| **B** | Relatos cotidianos 3D Retro POV 1.ª persona | Guía de dirección |
-| **C** | Suspenso 2D Noir por partes (Remotion) | Guía de dirección |
-| **F** | Explainer 2D Flat + captions karaoke caja azul | **Ejecutable** (`scripts/run_pipeline.py`) + plantilla Remotion `templates/estilo-f-remotion/` |
-| **G** | Machinima Roblox 3D (three.js + Playwright) | Plantilla `templates/estilo-g-roblox/` |
-| **Clips IA** | Veo / Flow / Kling / Sora | **Ejecutable** (`scripts/concat_clips.py`) |
-
-Todos los estilos pasan por las mismas 6 etapas, el mismo QC (`scripts/qc_check.py`) y el mismo historial anti-repetición.
 
 ---
 
@@ -157,14 +178,14 @@ Consulta los tramos calibrados (bajo / medio / alto) para cada uno de los 6 pila
 
 ## Roadmap
 
-- **Estilos A, B y C:** hoy son guías de dirección; se convertirán en plantillas ejecutables cuando tengan scripts y pruebas reproducibles.
-- **Estilo G:** la plantilla requiere `three`, `playwright` y ajustar rutas en `render.mjs`; no está cubierta por las pruebas.
+- **Estilos B, C y D:** hoy cuentan con guías de dirección completas en `references/estilos.md`; se convertirán en pipelines ejecutables con pruebas reproducibles.
+- **Estilo G:** la plantilla en `templates/estilo-g-roblox/` requiere `three` y `playwright`; no está cubierta por las pruebas offline.
 
 ---
 
 ## Privacidad y Límites Conocidos
 
-- **`edge-tts` usa la nube de Microsoft:** al ejecutar `tts_palabras.py` sin `--mock`, el texto del guion se envía a los servidores TTS de Microsoft (si necesitas privacidad estrictamente offline, usa un motor local como `piper` o `--mock`).
-- **Render en CPU:** `render_estilo_f.py` y `concat_clips.py` corren en CPU con Pillow/`ffmpeg`.
+- **`edge-tts` usa la nube de Microsoft:** al ejecutar `tts_palabras.py` o `render_estilo_a_duo.py` sin `--mock` / `--mock-tts`, el texto del guion se envía a los servidores TTS de Microsoft (si necesitas privacidad estrictamente offline, usa un motor local como `piper` o `--mock-tts`).
+- **Render en CPU:** `render_estilo_a_duo.py`, `render_estilo_f.py` y `concat_clips.py` corren en CPU con Pillow/`ffmpeg`.
 - **Inspección visual manual:** `qc_check.py` automatiza métricas técnicas y extrae capturas, pero siempre debes revisar `contact_sheet.png`.
 - **Sin publicación automática:** la entrega termina en disco sin credenciales ni MCPs de redes sociales.
