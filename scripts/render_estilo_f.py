@@ -19,13 +19,15 @@ import json
 import math
 import subprocess
 import sys
+import tempfile
+import unicodedata
 from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _common import get_lang_config
+from _common import get_lang_config, run_ffmpeg
 
 PALETTES = [
     ((14, 21, 48), (26, 86, 176)),     # noche -> plano azul
@@ -174,7 +176,9 @@ def make_gradient(width: int, height: int, top_rgb: tuple[int, int, int], bot_rg
 
 
 def normalize_word(w: str) -> str:
-    return "".join(ch for ch in w.lower() if ch.isalnum())
+    decomposed = unicodedata.normalize("NFKD", w.lower())
+    stripped = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+    return "".join(ch for ch in stripped if ch.isalnum())
 
 
 def build_caption_cards(words: list[dict], max_words: int = 4) -> list[dict]:
@@ -185,11 +189,20 @@ def build_caption_cards(words: list[dict], max_words: int = 4) -> list[dict]:
             continue
         cards.append(
             {
-                "start": chunk[0]["start"],
-                "end": chunk[-1]["end"],
+                "start": float(chunk[0]["start"]),
+                "end": float(chunk[-1]["end"]),
                 "words": chunk,
             }
         )
+    # Precalcular ventanas de visualización sin solapamiento entre tarjetas consecutivas
+    for idx, c in enumerate(cards):
+        prev_end = cards[idx - 1]["display_end"] if idx > 0 else 0.0
+        next_start = cards[idx + 1]["start"] if idx + 1 < len(cards) else None
+        c["display_start"] = max(prev_end, c["start"] - 0.12) if idx > 0 else max(0.0, c["start"] - 0.12)
+        end_bound = c["end"] + 0.25
+        if next_start is not None:
+            end_bound = min(end_bound, next_start)
+        c["display_end"] = max(c["display_start"], end_bound)
     return cards
 
 
@@ -274,8 +287,8 @@ def align_scenes(scenes: list[dict], total_duration: float, words: list[dict] | 
             assert prev_span is not None
             prev_end = float(words[prev_span[1]]["end"])
             cur_start = float(words[start_i]["start"])
-            # Cortar justo en el inicio de la nueva escena (o en prev_end si se solapan)
-            start_sec = max(prev_end, cur_start) if cur_start >= prev_end else cur_start
+            # Mantener monotonicidad estricta respecto a la escena previa
+            start_sec = max(aligned[-1]["start_sec"], prev_end, cur_start)
         item["start_sec"] = round(min(start_sec, total_duration), 3)
         aligned.append(item)
 
@@ -538,15 +551,17 @@ def draw_karaoke_caption(
 
 
 def get_audio_duration(audio_path: Path) -> float:
-    cmd = [
-        "ffprobe",
-        "-v", "error",
-        "-show_entries", "format=duration",
-        "-of", "default=noprint_wrappers=1:nokey=1",
-        str(audio_path),
-    ]
-    out = subprocess.check_output(cmd, text=True).strip()
-    return float(out)
+    proc = run_ffmpeg(
+        [
+            "ffprobe",
+            "-v", "error",
+            "-show_entries", "format=duration",
+            "-of", "default=noprint_wrappers=1:nokey=1",
+            str(audio_path),
+        ],
+        context="ffprobe audio duration",
+    )
+    return float(proc.stdout.strip())
 
 
 def render_video(
@@ -582,6 +597,7 @@ def render_video(
     out_path.parent.mkdir(parents=True, exist_ok=True)
     ffmpeg_cmd = [
         "ffmpeg", "-y",
+        "-loglevel", "error",
         "-f", "rawvideo",
         "-vcodec", "rawvideo",
         "-pix_fmt", "rgb24",
@@ -602,52 +618,54 @@ def render_video(
         str(out_path),
     ]
 
-    proc = subprocess.Popen(ffmpeg_cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
-    assert proc.stdin is not None
+    with tempfile.TemporaryFile() as stderr_file:
+        proc = subprocess.Popen(ffmpeg_cmd, stdin=subprocess.PIPE, stderr=stderr_file)
+        assert proc.stdin is not None
 
-    try:
-        for f_idx in range(total_frames):
-            t = f_idx / fps
+        try:
+            for f_idx in range(total_frames):
+                t = f_idx / fps
 
-            scene_idx = 0
-            scene = scenes[0]
-            for idx, sc in enumerate(scenes):
-                if sc["start_sec"] <= t <= sc["end_sec"]:
-                    scene_idx = idx
-                    scene = sc
-                    break
-                if t > sc["end_sec"]:
-                    scene_idx = idx
-                    scene = sc
+                scene_idx = 0
+                scene = scenes[0]
+                for idx, sc in enumerate(scenes):
+                    if sc["start_sec"] <= t <= sc["end_sec"]:
+                        scene_idx = idx
+                        scene = sc
+                        break
+                    if t > sc["end_sec"]:
+                        scene_idx = idx
+                        scene = sc
 
-            sc_dur = max(0.01, scene["end_sec"] - scene["start_sec"])
-            progress = max(0.0, min(1.0, (t - scene["start_sec"]) / sc_dur))
+                sc_dur = max(0.01, scene["end_sec"] - scene["start_sec"])
+                progress = max(0.0, min(1.0, (t - scene["start_sec"]) / sc_dur))
 
-            img = bg_cache[scene_idx % len(bg_cache)].copy()
-            draw = ImageDraw.Draw(img)
+                img = bg_cache[scene_idx % len(bg_cache)].copy()
+                draw = ImageDraw.Draw(img)
 
-            draw_scene_card(draw, scene, scene_idx, progress, width, height, scale, font_path, lang_cfg)
+                draw_scene_card(draw, scene, scene_idx, progress, width, height, scale, font_path, lang_cfg)
 
-            active_card = None
-            for c in cards:
-                if c["start"] - 0.12 <= t <= c["end"] + 0.25:
-                    active_card = c
-                    break
-            if active_card is None and cards and t < cards[0]["start"]:
-                active_card = cards[0]
+                active_card = None
+                for c in cards:
+                    if c["display_start"] <= t < c["display_end"]:
+                        active_card = c
+                        break
+                if active_card is None and cards and t < cards[0]["display_start"]:
+                    active_card = cards[0]
 
-            if active_card is not None:
-                hl = {normalize_word(x) for x in scene.get("highlight_words", [])}
-                draw_karaoke_caption(draw, active_card, t, hl, width, height, scale, font_cap)
+                if active_card is not None:
+                    hl = {normalize_word(x) for x in scene.get("highlight_words", [])}
+                    draw_karaoke_caption(draw, active_card, t, hl, width, height, scale, font_cap)
 
-            proc.stdin.write(img.tobytes())
-    finally:
-        proc.stdin.close()
+                proc.stdin.write(img.tobytes())
+        finally:
+            proc.stdin.close()
 
-    stderr_out = proc.stderr.read().decode("utf-8", errors="ignore") if proc.stderr else ""
-    ret = proc.wait()
-    if ret != 0:
-        raise RuntimeError(f"ffmpeg falló (código {ret}):\n{stderr_out[-1000:]}")
+        ret = proc.wait()
+        stderr_file.seek(0)
+        stderr_out = stderr_file.read().decode("utf-8", errors="ignore")
+        if ret != 0:
+            raise RuntimeError(f"ffmpeg falló (código {ret}):\n{stderr_out[-1000:]}")
 
     print(f"OK [render Estilo F]: {out_path} ({width}x{height} @ {fps}fps, {duration:.2f}s)")
 

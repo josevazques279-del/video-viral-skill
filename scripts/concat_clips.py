@@ -159,7 +159,11 @@ def concat_clips(
 
         list_file = tmp_dir / "concat.txt"
         list_file.write_text(
-            "\n".join(f"file '{p.resolve().as_posix()}'" for p in norm_paths) + "\n",
+            "\n".join(
+                f"file '{p.resolve().as_posix().replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'"
+                for p in norm_paths
+            )
+            + "\n",
             encoding="utf-8",
         )
 
@@ -178,18 +182,47 @@ def concat_clips(
 
         total_dur = get_duration(merged)
         if music_path is None:
-            run_ffmpeg(
-                [
-                    "ffmpeg", "-y",
-                    "-i", str(merged),
-                    "-c:v", "copy",
-                    "-af", "loudnorm=I=-14:TP=-1.5:LRA=11",
-                    "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "192k",
-                    "-movflags", "+faststart",
-                    str(out_path),
-                ],
-                context="ffmpeg loudnorm concat",
-            )
+            # Si todos los clips eran mudos o tienen pista totalmente silenciosa, loudnorm puede emitir NaN/+-Inf en ffmpeg
+            if any_voice_audio:
+                try:
+                    run_ffmpeg(
+                        [
+                            "ffmpeg", "-y",
+                            "-i", str(merged),
+                            "-c:v", "copy",
+                            "-af", "loudnorm=I=-14:TP=-1.5:LRA=11",
+                            "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "192k",
+                            "-movflags", "+faststart",
+                            str(out_path),
+                        ],
+                        context="ffmpeg loudnorm concat",
+                    )
+                except RuntimeError as exc:
+                    if "NaN" not in str(exc) and "Inf" not in str(exc):
+                        raise
+                    run_ffmpeg(
+                        [
+                            "ffmpeg", "-y",
+                            "-i", str(merged),
+                            "-c:v", "copy",
+                            "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "192k",
+                            "-movflags", "+faststart",
+                            str(out_path),
+                        ],
+                        context="ffmpeg concat fallback sin loudnorm (pista silenciosa)",
+                    )
+            else:
+                run_ffmpeg(
+                    [
+                        "ffmpeg", "-y",
+                        "-i", str(merged),
+                        "-c:v", "copy",
+                        "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "192k",
+                        "-movflags", "+faststart",
+                        str(out_path),
+                    ],
+                    context="ffmpeg concat sin audio original",
+                )
         else:
             fade_dur = min(1.5, max(0.3, total_dur * 0.15))
             fade_start = max(0.0, total_dur - fade_dur)
@@ -243,7 +276,9 @@ def main() -> int:
     parser.add_argument("--out", type=Path, required=True, help="Ruta del video final .mp4.")
     parser.add_argument("--music", type=Path, default=None, help="Música de fondo opcional.")
     parser.add_argument("--music-volume", type=float, default=0.25, help="Volumen base de la música (0.02–1.0).")
-    parser.add_argument("--fixed-music-volume", action="store_true", help="Desactiva ducking y usa volumen fijo.")
+    duck_group = parser.add_mutually_exclusive_group()
+    duck_group.add_argument("--ducking", dest="ducking", action="store_true", default=True, help="Activa ducking automático sobre voz (por defecto).")
+    duck_group.add_argument("--fixed-music-volume", dest="ducking", action="store_false", help="Desactiva ducking y usa volumen fijo.")
     parser.add_argument("--history", type=Path, default=None, help="Ruta opcional a .video-viral/history.json.")
     parser.add_argument("--allow-duplicate", action="store_true", help="Permite producir aunque el título/slug ya exista.")
     parser.add_argument("--title", default=None, help="Título del video para history.json.")
@@ -287,7 +322,7 @@ def main() -> int:
         width=args.width,
         height=args.height,
         fps=args.fps,
-        ducking=not args.fixed_music_volume,
+        ducking=args.ducking,
         music_volume=args.music_volume,
     )
 
@@ -295,7 +330,7 @@ def main() -> int:
     if args.history is not None or args.qc_report is not None:
         qc_dir = args.qc_dir or (args.out.parent / "qc")
         qc_report_path = args.qc_report or (args.out.parent / "05_qc_report.json")
-        subprocess.run(
+        qc_proc = subprocess.run(
             [
                 sys.executable,
                 str(SCRIPTS_DIR / "qc_check.py"),
@@ -306,8 +341,14 @@ def main() -> int:
                 "--height", str(args.height),
                 "--fps", str(args.fps),
             ],
-            check=True,
+            check=False,
         )
+        if qc_proc.returncode != 0:
+            print(
+                f"QC devolvió código {qc_proc.returncode} (ver {qc_report_path}). No se registró en {args.history}.",
+                file=sys.stderr,
+            )
+            return qc_proc.returncode
         qc_report = json.loads(qc_report_path.read_text(encoding="utf-8"))
         if args.history is not None and history is not None and qc_report.get("verdict") == "LISTO":
             entry = append_history_entry(

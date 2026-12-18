@@ -17,12 +17,13 @@ Uso:
 
 import argparse
 import json
+import math
 import re
 import subprocess
 import sys
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageStat
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import run_ffmpeg
@@ -50,12 +51,21 @@ def parse_fps(rate_str: str) -> float:
     return float(rate_str)
 
 
+def _parse_finite_float(value: object) -> float | None:
+    try:
+        num = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    return num if math.isfinite(num) else None
+
+
 def analyze_audio(
     video_path: Path,
     lufs_min: float = -19.0,
     lufs_max: float = -10.0,
     max_true_peak: float = -1.0,
     max_silence_sec: float = 3.0,
+    total_duration: float | None = None,
 ) -> tuple[dict, list[str]]:
     """Mide LUFS integrado, True Peak y silencios largos anormales usando ffmpeg."""
     audio_defects: list[str] = []
@@ -77,27 +87,21 @@ def analyze_audio(
     true_peak_dbtp: float | None = None
     if json_match:
         ln_data = json.loads(json_match.group(0))
-        try:
-            integrated_lufs = float(ln_data["input_i"])
-        except (KeyError, ValueError):
-            integrated_lufs = None
-        try:
-            true_peak_dbtp = float(ln_data["input_tp"])
-        except (KeyError, ValueError):
-            true_peak_dbtp = None
+        integrated_lufs = _parse_finite_float(ln_data.get("input_i"))
+        true_peak_dbtp = _parse_finite_float(ln_data.get("input_tp"))
 
     lufs_ok = integrated_lufs is not None and (lufs_min <= integrated_lufs <= lufs_max)
     true_peak_ok = true_peak_dbtp is not None and (true_peak_dbtp <= max_true_peak)
 
     if integrated_lufs is None:
-        audio_defects.append("No se pudo medir la sonoridad integrada (LUFS) del audio.")
+        audio_defects.append("No se pudo medir la sonoridad integrada (LUFS) del audio (posible pista silenciosa).")
     elif not lufs_ok:
         audio_defects.append(
             f"Sonoridad integrada {integrated_lufs:.2f} LUFS fuera de rango tolerable [{lufs_min:.1f}, {lufs_max:.1f}] LUFS."
         )
 
     if true_peak_dbtp is None:
-        audio_defects.append("No se pudo medir el True Peak (dBTP) del audio.")
+        audio_defects.append("No se pudo medir el True Peak (dBTP) del audio (posible pista silenciosa).")
     elif not true_peak_ok:
         audio_defects.append(
             f"True Peak {true_peak_dbtp:.2f} dBTP supera el límite seguro de {max_true_peak:.1f} dBTP (riesgo de clipping)."
@@ -130,11 +134,17 @@ def analyze_audio(
     # Capturar silencio abierto hasta el final del archivo si no hubo silence_end
     starts = [float(m.group(1)) for m in re.finditer(r"silence_start:\s*([\d.]+)", sil_stderr)]
     if len(starts) > len(long_silences):
+        tail_start = starts[-1]
+        tail_dur = (
+            max(max_silence_sec, total_duration - tail_start)
+            if total_duration is not None and total_duration >= tail_start
+            else max_silence_sec
+        )
         long_silences.append(
             {
-                "start_sec": round(starts[-1], 3),
-                "end_sec": None,
-                "duration_sec": round(max_silence_sec, 3),
+                "start_sec": round(tail_start, 3),
+                "end_sec": round(total_duration, 3) if total_duration is not None else None,
+                "duration_sec": round(tail_dur, 3),
             }
         )
 
@@ -204,8 +214,7 @@ def make_contact_sheet(video_path: Path, duration: float, out_png: Path, cols: i
 
 def mean_luma(png_path: Path) -> float:
     im = Image.open(png_path).convert("L")
-    pixels = list(im.getdata())
-    return sum(pixels) / max(1, len(pixels))
+    return float(ImageStat.Stat(im).mean[0])
 
 
 def run_qc(
@@ -278,6 +287,7 @@ def run_qc(
             lufs_max=lufs_max,
             max_true_peak=max_true_peak,
             max_silence_sec=max_silence_sec,
+            total_duration=a_dur,
         )
         defects.extend(audio_defects)
 
@@ -333,7 +343,7 @@ def run_qc(
     }
 
     report_path.parent.mkdir(parents=True, exist_ok=True)
-    report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
     print(f"QC verdict: {report['verdict']} ({len(defects)} defectos) -> {report_path}")
     return report
 

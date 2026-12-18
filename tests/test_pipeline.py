@@ -666,6 +666,108 @@ class TestVideoViralSkill(unittest.TestCase):
             self.assertNotEqual(p_dup.returncode, 0)
             self.assertIn("--allow-duplicate", p_dup.stderr)
 
+    def test_gravitas_regressions_rate_validation_captions_and_silent_qc(self) -> None:
+        """Regresiones GRAVITAS: --rate negativo, --ducking, URL/duración inválida, audio silencioso -inf y captions sin solapamiento."""
+        import qc_check
+        import render_estilo_f
+        import run_pipeline
+
+        # 1. Validación estricta: rechaza duración <= 0, NaN y URL sin host
+        for bad_dur in (0, -10, float("nan"), float("inf")):
+            errs = run_pipeline.validate_script_data({
+                "scenes": [{"narration": "Hola"}],
+                "verified_facts": [{"source_url": "https://", "source_label": "X"}],
+                "dramatization_notes": [],
+                "target_duration_sec": bad_dur,
+            })
+            self.assertTrue(any("source_url" in e for e in errs))
+            self.assertTrue(any("target_duration_sec" in e for e in errs))
+
+        # 2. normalize_word ignora tildes (fútbol == futbol)
+        self.assertEqual(render_estilo_f.normalize_word("¡Fútbol!"), "futbol")
+        self.assertEqual(render_estilo_f.normalize_word("fútbol"), render_estilo_f.normalize_word("futbol"))
+
+        # 3. build_caption_cards no solapa tarjetas consecutivas
+        cards = render_estilo_f.build_caption_cards([
+            {"word": "a", "start": 0.0, "end": 0.5},
+            {"word": "b", "start": 0.5, "end": 1.0},
+            {"word": "c", "start": 1.0, "end": 1.5},
+            {"word": "d", "start": 1.5, "end": 2.0},
+            {"word": "NEXT", "start": 2.05, "end": 2.4},
+        ], max_words=4)
+        self.assertLessEqual(cards[0]["display_end"], cards[1]["display_start"])
+        active = next((c for c in cards if c["display_start"] <= 2.15 < c["display_end"]), None)
+        self.assertIsNotNone(active)
+        self.assertEqual([w["word"] for w in active["words"]], ["NEXT"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            # 4. tts_palabras.py acepta --rate negativo (-5%) sin fallar argparse
+            txt = tmp_path / "t.txt"
+            txt.write_text("Hola mundo prueba", encoding="utf-8")
+            p_rate = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPTS_DIR / "tts_palabras.py"),
+                    str(txt),
+                    str(tmp_path / "v.wav"),
+                    str(tmp_path / "w.json"),
+                    "es-MX-JorgeNeural",
+                    "--rate", "-5%",
+                    "--mock",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(p_rate.returncode, 0, msg=p_rate.stderr)
+
+            # 5. qc_check.py en video silencioso no marca true_peak_ok=True ni emite -Infinity
+            sil_mp4 = tmp_path / "sil.mp4"
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-loglevel", "error",
+                    "-f", "lavfi", "-i", "color=c=blue:s=360x640:r=15:d=2",
+                    "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+                    "-t", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", "-ar", "48000", str(sil_mp4),
+                ],
+                check=True,
+            )
+            rep_path = tmp_path / "qc_sil.json"
+            rep = qc_check.run_qc(
+                sil_mp4,
+                tmp_path / "qc_sil",
+                rep_path,
+                expected_width=360,
+                expected_height=640,
+                expected_fps=15,
+            )
+            self.assertEqual(rep["verdict"], "CORREGIR")
+            self.assertFalse(rep["audio_analysis"]["true_peak_ok"])
+            self.assertIsNone(rep["audio_analysis"]["integrated_lufs"])
+            self.assertIsNone(rep["audio_analysis"]["true_peak_dbtp"])
+            # JSON estricto sin Infinity
+            self.assertNotIn("Infinity", rep_path.read_text(encoding="utf-8"))
+
+            # 6. concat_clips.py acepta flag documentado --ducking
+            p_duck = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPTS_DIR / "concat_clips.py"),
+                    "--clips", str(sil_mp4),
+                    "--out", str(tmp_path / "out_duck.mp4"),
+                    "--ducking",
+                    "--width", "360",
+                    "--height", "640",
+                    "--fps", "15",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(p_duck.returncode, 0, msg=p_duck.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

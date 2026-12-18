@@ -183,14 +183,25 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("audio_out", type=Path, help="Ruta de salida del audio (.mp3 o .wav).")
     parser.add_argument("words_out", type=Path, help="Ruta de salida del JSON de palabras.")
     parser.add_argument("voice", nargs="?", default=None, help="Voz de edge-tts (si se omite, usa la de --lang).")
-    parser.add_argument("rate", nargs="?", default="+0%", help="Velocidad de edge-tts (ej. +5%).")
+    parser.add_argument("rate", nargs="?", default=None, help="Velocidad posicional de edge-tts (ej. +5%).")
+    parser.add_argument("--rate", dest="rate_opt", default=None, help="Velocidad de edge-tts (admite negativos como -5%).")
     parser.add_argument("--lang", default="es", help="Idioma por defecto para voz (es, en).")
     parser.add_argument(
         "--mock",
         action="store_true",
         help="Modo offline de prueba (no llama a Microsoft edge-tts).",
     )
-    return parser.parse_args(argv)
+    # Normalizar `--rate -5%` -> `--rate=-5%` para que argparse no confunda valores negativos con flags
+    normalized: list[str] = []
+    i = 0
+    while i < len(argv):
+        if argv[i] == "--rate" and i + 1 < len(argv):
+            normalized.append(f"--rate={argv[i + 1]}")
+            i += 2
+        else:
+            normalized.append(argv[i])
+            i += 1
+    return parser.parse_args(normalized)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -206,6 +217,7 @@ def main(argv: list[str] | None = None) -> int:
 
     lang_cfg = get_lang_config(args.lang)
     voice = args.voice or lang_cfg["default_voice"]
+    rate = args.rate_opt if args.rate_opt is not None else (args.rate if args.rate is not None else "+0%")
 
     if args.mock:
         synthesize_mock(text, args.audio_out, args.words_out)
@@ -216,7 +228,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.audio_out,
                 args.words_out,
                 voice=voice,
-                rate=args.rate,
+                rate=rate,
             )
         )
     return 0

@@ -18,9 +18,11 @@ Uso:
 
 import argparse
 import json
+import math
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import urlparse
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS_DIR))
@@ -56,8 +58,11 @@ def validate_script_data(script_data: dict) -> list[str]:
                 continue
             url = str(fact.get("source_url", "")).strip()
             label = str(fact.get("source_label", "")).strip()
-            if not url.startswith("https://"):
-                errors.append(f"verified_facts[{idx}].source_url debe empezar por 'https://' (recibido: {url!r}).")
+            parsed = urlparse(url)
+            if parsed.scheme != "https" or not parsed.netloc:
+                errors.append(
+                    f"verified_facts[{idx}].source_url debe ser una URL https:// válida con dominio (recibido: {url!r})."
+                )
             if not label:
                 errors.append(f"verified_facts[{idx}].source_label es obligatorio.")
 
@@ -67,8 +72,10 @@ def validate_script_data(script_data: dict) -> list[str]:
     if "target_duration_sec" in script_data:
         try:
             target = float(script_data["target_duration_sec"])
-            if target > 180.0:
-                errors.append(f"`target_duration_sec` ({target}s) supera el máximo permitido de 180s.")
+            if not math.isfinite(target) or target <= 0.0 or target > 180.0:
+                errors.append(
+                    f"`target_duration_sec` ({target}s) debe ser un número finito en el rango (0, 180]."
+                )
         except (TypeError, ValueError):
             errors.append("`target_duration_sec` debe ser numérico.")
 
@@ -205,7 +212,7 @@ def main() -> int:
         str(raw_audio),
         str(words_json),
         voice,
-        args.rate,
+        f"--rate={args.rate}",
         "--lang", args.lang,
     ]
     if args.mock_tts:
@@ -233,7 +240,7 @@ def main() -> int:
     subprocess.run(render_cmd, check=True)
 
     # 4. Control de calidad automatizado
-    subprocess.run(
+    qc_proc = subprocess.run(
         [
             sys.executable,
             str(SCRIPTS_DIR / "qc_check.py"),
@@ -245,8 +252,14 @@ def main() -> int:
             "--fps", str(args.fps),
             "--require", str(words_json),
         ],
-        check=True,
+        check=False,
     )
+    if qc_proc.returncode != 0:
+        print(
+            f"QC devolvió código {qc_proc.returncode} (ver {qc_report_path}). No se registró en {args.history}.",
+            file=sys.stderr,
+        )
+        return qc_proc.returncode
 
     # 5. Registrar en history.json solo cuando QC termina en LISTO
     qc_report = json.loads(qc_report_path.read_text(encoding="utf-8"))
