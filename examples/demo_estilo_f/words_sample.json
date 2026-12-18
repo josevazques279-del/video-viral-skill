@@ -1,0 +1,15 @@
+[
+  {"word": "En", "start": 0.15, "end": 0.32},
+  {"word": "1988,", "start": 0.35, "end": 0.72},
+  {"word": "un", "start": 0.75, "end": 0.90},
+  {"word": "error", "start": 0.92, "end": 1.24},
+  {"word": "de", "start": 1.26, "end": 1.40},
+  {"word": "cálculo", "start": 1.42, "end": 1.85},
+  {"word": "paralizó", "start": 1.88, "end": 2.38},
+  {"word": "el", "start": 2.40, "end": 2.52},
+  {"word": "diez", "start": 2.55, "end": 2.84},
+  {"word": "por", "start": 2.86, "end": 3.04},
+  {"word": "ciento", "start": 3.06, "end": 3.42},
+  {"word": "de", "start": 3.45, "end": 3.58},
+  {"word": "internet.", "start": 3.60, "end": 4.10}
+]

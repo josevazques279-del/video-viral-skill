@@ -1,123 +1,110 @@
-# 🎬 Video Viral Skill — Fábrica Multi-Agente de Videos Cortos para IA
+# 🎬 Video Viral Skill — Flujo Ejecutable de Videos Cortos Verticales
 
 [![Agent Skill](https://img.shields.io/badge/Agent%20Skill-SKILL.md-blue)](#instalación)
+[![Tests](https://img.shields.io/badge/tests-unittest-brightgreen)](#pruebas-y-verificación)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-**`video-viral`** es una **Agent Skill** abierta (compatible con **Antigravity**, **Claude Code**, **Codex CLI**, **Cursor** y **Gemini CLI**) que convierte a tu agente de IA en una **fábrica de producción de videos verticales de alta retención** (`1080×1920 @ 30fps`, de **30 s a 2:55 min**) listos para TikTok, Instagram Reels y YouTube Shorts.
+**`video-viral`** es una **Agent Skill** abierta y ejecutable (compatible con **Antigravity**, **Claude Code**, **Codex CLI**, **Cursor** y **Gemini CLI**) para planear, guionizar, renderizar y validar videos verticales (`1080×1920 @ 30fps`, de **30 s a 2:55 min**).
 
-> **100% local y sin credenciales externas:** esta versión pública no incluye secretos, cuentas personales ni MCPs de publicación automática en redes sociales. Produce el video final, lo valida visualmente y genera el paquete de lanzamiento (portada, caption, CTA y hashtags) listo para que tú decidas dónde y cuándo subirlo.
-
----
-
-## ✨ ¿Qué hace esta skill?
-
-1. **Orquesta una Fábrica de 6 Subagentes con Gates de Calidad:** ningún guion pasa a producción si saca menos de **85% en el Viral Score**, y ningún video se entrega sin pasar validación técnica (`ffprobe`) e inspección visual de frames.
-2. **Ofrece 7 Estilos Visuales (Opciones A–G):** desde 3D low-poly flat-shaded y POV en 1.ª persona hasta 2D Noir en Remotion, Explainer 2D con captions karaoke y caja azul de editor, y Machinima 3D estilo Roblox.
-3. **Aplica Memoria Anti-Repetición:** registra cada video producido en `.video-viral/history.json` para no repetir temas, ganchos ni estructuras quemadas.
-4. **Sincroniza Voz y Subtítulos Palabra por Palabra:** incluye `scripts/tts_palabras.py` basado en `edge-tts` (`WordBoundary`) para exportar audio `.mp3` + marcas de tiempo `.json` por palabra.
-5. **Evalúa con Honestidad Brutal (Viral Score 0–95%):** califica cada idea sobre 6 pilares ponderados (Gancho 0–3 s, Originalidad, Retención, Saves/Shares, Claridad sin audio y Comentarios orgánicos) y rechaza contenido genérico (*Anti-Slop*).
+> **Transparencia y privacidad:** la producción (renderizado, mezcla y control de calidad) corre localmente en tu máquina, pero **el paso de voz con `edge-tts` es un servicio opcional en la nube de Microsoft** que recibe el texto del guion. Para pruebas 100% sin red, todos los scripts incluyen modo `--mock` / `--mock-tts`. Este repositorio **no** incluye secretos ni MCPs de publicación automática en redes sociales.
 
 ---
 
-## 🏭 Arquitectura: Fábrica de 6 Subagentes
+## ✨ Qué incluye esta versión (v1 enfocada y ejecutable)
 
-```mermaid
-flowchart LR
-    A["1. outlier-hunter<br/>Investiga outliers >= 5x"] --> B["2. scriptwriter<br/>Guion escena a escena"]
-    B --> C{"3. script-judge<br/>Viral Score >= 85%?"}
-    C -- "REHACER (máx. 3 rondas)" --> B
-    C -- "APROBADO" --> D["4. video-producer<br/>Voz, audio -14 LUFS y render"]
-    D --> E{"5. video-qc-director<br/>ffprobe + revisión visual"}
-    E -- "CORREGIR (máx. 3 rondas)" --> D
-    E -- "LISTO" --> F["6. launch-analyst<br/>Portada, caption, hashtags e historial"]
+1. **Flujo real de punta a punta para Estilo F (Explainer 2D Flat + Captions Karaoke con caja azul `#2F6FED`):**
+   `script.json` → voz y marcas de tiempo (`tts_palabras.py`) → normalización `-14 LUFS` → render `1080×1920 @ 30fps` (`render_estilo_f.py`) → validación automatizada + evidencia visual (`qc_check.py`).
+2. **Dos modos de ejecución reales:**
+   - **Sesión única secuencial (por defecto):** funciona en cualquier agente que no soporte subagentes, ejecutando las 6 etapas en orden sin fingir delegación.
+   - **Multi-agente (opcional):** si tu agente soporta subagentes, puede delegar cada etapa usando los mismos contratos JSON (`references/subagents_prompts.md`).
+3. **Rúbrica de potencial creativo (0–95%):** heurística editorial interna para filtrar borradores flojos antes de renderizar *(no predice ni garantiza viralidad)*.
+4. **Reglas de fuentes para casos reales:** exige `source_url` verificable por cada hecho importante, separa `verified_facts` de `dramatization_notes` y prohíbe copiar frases o estructuras literales de videos de referencia.
+5. **Control de calidad automatizado:** `scripts/qc_check.py` valida con `ffprobe`/`ffmpeg` resolución, fps, códecs, audio, duración, archivos esperados y fotograma inicial, y genera `contact_sheet.png` + 3 frames clave para inspección visual manual.
+6. **Ejemplo ejecutable y pruebas automatizadas:** `examples/demo_estilo_f/` + `tests/test_pipeline.py`.
+
+---
+
+## ⚡ Pruébalo en 1 minuto (Demo completa)
+
+```bash
+git clone https://github.com/josevazques279-del/video-viral-skill.git
+cd video-viral-skill
+pip install pillow numpy edge-tts
+
+# 1. Ejecutar el demo completo SIN internet (audio sintético local, ~5 segundos)
+python3 scripts/run_pipeline.py \
+  --script examples/demo_estilo_f/script.json \
+  --out-dir ./demo_out \
+  --mock-tts \
+  --width 540 --height 960 --fps 24
+
+# 2. O ejecutar en Full HD vertical con voz real (usa Microsoft edge-tts en la nube)
+python3 scripts/run_pipeline.py \
+  --script examples/demo_estilo_f/script.json \
+  --out-dir ./demo_hd
 ```
 
-| # | Subagente | Responsabilidad | Artefacto de salida |
-| :-: | :--- | :--- | :--- |
-| **1** | `outlier-hunter` | Analiza videos outliers (`>= 5×` sobre la mediana de su creador) en 5 capas y propone un tema original. | `01_outlier_blueprint.json` |
-| **2** | `scriptwriter` | Escribe el guion escena por escena con 2 ganchos A/B, tiempos, visuales, palabras clave y SFX. | `02_script_vN.json` |
-| **3** | `script-judge` | Juez solo-lectura que califica con el Viral Score (0–95%). Rechaza si saca `< 85%` o tiene clichés. | `03_script_review_vN.json` |
-| **4** | `video-producer` | Genera voz (`tts_palabras.py`), mezcla audio `-14 LUFS`, renderiza `1080×1920 @ 30fps` y saca frames QA. | `04_render_manifest.json` + `.mp4` |
-| **5** | `video-qc-director` | Valida `ffprobe` e inspecciona contact sheet + frames full-res (captions, clipping 3D, cortes). | `05_qc_report_vM.json` |
-| **6** | `launch-analyst` | Sugiere mejor frame de portada, redacta caption + CTA + hashtags y actualiza `history.json`. | `06_launch_pack.json` |
+Esto produce:
+- `demo_out/final.mp4` — video vertical H.264/AAC listo para revisar
+- `demo_out/words.json` — timestamps palabra por palabra
+- `demo_out/05_qc_report.json` — resultado automatizado de `ffprobe` + checklist manual
+- `demo_out/qc/contact_sheet.png` y `frame_01_start.png` / `frame_02_mid.png` / `frame_03_end.png`
 
 ---
 
-## 🎨 Los 7 Estilos Visuales Incluidos
+## 📦 Instalación como Agent Skill
 
-| Opción | Estilo | Formato / Motor | Ideal para |
-| :-: | :--- | :--- | :--- |
-| **A** | **Dúo 3D en el Escritorio** | 3D Low-Poly (`30 fps`) | Diálogos dinámicos entre dos personajes con pantallas HUD |
-| **B** | **True-Crime / Historias Reales 3D Low-Poly** | Blender / Three.js + Remotion | Casos reales (hackers, estafas, robos) con badges y arcos de datos 3D |
-| **C** | **POV Retro 1.ª Persona** | 3D Low-Poly Retro | Leyendas urbanas y micro-dramas cotidianos con subtítulos por color |
-| **D** | **Suspenso 2D Noir por Partes** | Remotion (`1080×1920`) | Thrillers narrados en 2.ª persona (`tú`) con estética negro/rojo/papel |
-| **E** | **Motion & Art Suite** | Remotion / Manim / Pixi.js / Three.js | Tipografía cinética, pinturas animadas, dibujo trazo a trazo, ciencia |
-| **F** | **Explainer 2D Flat Karaoke** | SVG + React en Remotion | Datos históricos/curiosos con captions karaoke y caja azul de editor (`#2F6FED`) |
-| **G** | **Machinima 3D estilo Roblox** | Three.js + Playwright + `ffmpeg` | Historias cómico-melancólicas con avatares R6 y giro meta al final |
-
----
-
-## 📦 Instalación
-
-### Opción 1: Con `npx skills` (Recomendado)
-Compatible con Antigravity, Claude Code, Codex, Cursor y Gemini CLI:
-
+### Con `npx skills`
 ```bash
 npx skills add josevazques279-del/video-viral-skill
 ```
 
-### Opción 2: Instalación manual (clonando el repositorio)
+### Manual
+Copia el repositorio a la carpeta de skills de tu agente (`~/.gemini/skills/video-viral/`, `~/.claude/skills/video-viral/` o `.agents/skills/video-viral/`).
+
+---
+
+## 🛠️ Dependencias
+
+| Dependencia | Requerida para | Notas |
+| :--- | :--- | :--- |
+| **Python 3.10+** | Todos los scripts y pruebas | Probado en Python 3.12 |
+| **`ffmpeg` y `ffprobe`** | Renderizado, normalización `-14 LUFS` y QC | Instalar vía `apt`, `brew` o descarga oficial |
+| **`pillow` y `numpy`** | `render_estilo_f.py` y `qc_check.py` | `pip install pillow numpy` |
+| **`edge-tts`** *(opcional)* | Voz neural con `WordBoundary` | **Servicio en la nube de Microsoft.** No necesario con `--mock` / `--mock-tts`. |
+
+---
+
+## 🧪 Pruebas y Verificación
+
+La suite de pruebas valida los JSON de ejemplo, el script de TTS en modo offline y ejecuta un render completo de demostración con verificación `qc_check.py` (sin necesitar acceso a internet):
 
 ```bash
-git clone https://github.com/josevazques279-del/video-viral-skill.git
-```
-
-Copia la carpeta a la ruta de skills de tu agente:
-- **Antigravity / Gemini:** `~/.gemini/skills/video-viral/`
-- **Claude Code:** `~/.claude/skills/video-viral/`
-- **Proyecto local:** `.agents/skills/video-viral/`
-
-### Dependencias opcionales (para producción y render local)
-
-```bash
-# Voz IA con timestamps por palabra (sin API key)
-pip install edge-tts
-
-# Video y audio (Ubuntu/Debian/macOS)
-# Asegúrate de tener instalado ffmpeg y Node.js 20+ (para Remotion / Playwright)
-ffmpeg -version
-node -v
+python3 -m unittest discover -s tests -v
 ```
 
 ---
 
-## 🚀 Cómo usarlo
+## 🎨 Alcance Actual y Roadmap de Estilos
 
-Una vez instalada la skill, invócala desde tu agente con `/video-viral` o pidiendo directamente lo que necesitas:
+- **Incluido y ejecutable (v1):**
+  - **Estilo F — Explainer 2D Flat + Captions Karaoke (`#2F6FED`)**: pipeline completo ejecutable con `scripts/run_pipeline.py`, ejemplo y tests.
+- **Documentado como plantilla adicional:**
+  - **Estilo D — Suspenso 2D Noir por Partes (Remotion)**: guía editorial compatible con los mismos contratos JSON y `qc_check.py`.
+- **Roadmap (se añadirán cuando tengan ejemplos ejecutables y probados):**
+  - True-Crime 3D Low-Poly (Blender / Three.js)
+  - Relatos POV Retro 1.ª Persona
+  - Dúo 3D en Escritorio y Machinima 3D
 
-### 1. Elegir estilo interactivamente
-> `/video-viral`
->
-> El agente te mostrará las **7 opciones visuales (A–G)** para que elijas el formato antes de empezar.
+---
 
-### 2. Ejecutar la fábrica completa de 6 subagentes
-> `/video-viral Haz un video completo estilo B (True-Crime 3D Low-Poly) de 60 segundos sobre el caso real del gusano Morris de 1988. Usa la fábrica completa de subagentes.`
+## ⚠️ Límites Conocidos
 
-### 3. Crear un Explainer 2D Karaoke con voz sincronizada (Estilo F)
-> `/video-viral Crea un guion y composición en Remotion estilo F sobre cómo se construyó el Faro de Alejandría, de 90 segundos, con voz en español neutro.`
-
-### 4. Evaluar un guion propio con el Viral Score
-> `/video-viral Evalúa este guion con script-judge y dime exactamente qué cambiar para pasar de 85%: [pega tu guion]`
-
-### 5. Usar el script de voz + timestamps por separado
-
-```bash
-python3 scripts/tts_palabras.py guion.txt voz.mp3 palabras.json es-MX-JorgeNeural +5%
-```
-
-Esto genera:
-- `voz.mp3`: locución lista para mezclar.
-- `palabras.json`: arreglo JSON con `word`, `start` y `end` (en segundos) para sincronizar subtítulos karaoke y cortes de escena.
+1. **Privacidad de voz:** `edge-tts` envía el texto de la locución a los servidores de Microsoft. Si trabajas con guiones confidenciales, usa un TTS local (como `piper`) o `--mock` para pruebas.
+2. **La rúbrica editorial no predice viralidad:** un puntaje `>= 85%` en la *Rúbrica de potencial creativo* solo indica que el guion cumple buenas prácticas de claridad, ritmo y fuentes verificadas; el rendimiento real depende de audiencia, distribución y tema.
+3. **Inspección visual manual necesaria:** `qc_check.py` automatiza validaciones técnicas y extrae capturas, pero un humano o agente multimodal debe abrir `contact_sheet.png` para confirmar composición, legibilidad y ausencia de erratas.
+4. **Render en CPU:** el renderizador incluido prioriza portabilidad y cero dependencias de GPU; clips largos en `1080×1920 @ 30fps` tardan más en CPUs modestos.
+5. **Sin publicación automática:** el flujo termina generando el video y el paquete de texto local; la subida a plataformas siempre es manual.
 
 ---
 
@@ -125,35 +112,21 @@ Esto genera:
 
 ```text
 video-viral-skill/
-├── SKILL.md                          # Instrucciones principales de la skill (estándar Agent Skills)
-├── README.md                         # Documentación y guía de uso
-├── LICENSE                           # Licencia MIT
+├── SKILL.md                              # Instrucciones principales de la Agent Skill
+├── README.md                             # Documentación, dependencias y límites conocidos
+├── LICENSE                               # Licencia MIT
+├── scripts/
+│   ├── run_pipeline.py                   # Orquestador ejecutable de punta a punta (Estilo F)
+│   ├── tts_palabras.py                   # Voz + timestamps por palabra (edge-tts nube o --mock offline)
+│   ├── render_estilo_f.py                # Renderizador 2D Flat + Captions Karaoke (Pillow + ffmpeg)
+│   └── qc_check.py                       # Validación automatizada (ffprobe) + evidencia visual
+├── examples/
+│   └── demo_estilo_f/
+│       ├── script.json                   # Guion de muestra con fuentes verificables y dramatización separada
+│       ├── expected_review.json          # Ejemplo de salida de la Rúbrica de potencial creativo
+│       └── words_sample.json             # Ejemplo de timestamps palabra por palabra
 ├── references/
-│   └── subagents_prompts.md          # Contratos JSON y roles de los 6 subagentes
-└── scripts/
-    └── tts_palabras.py               # Generador de voz + timestamps por palabra con edge-tts
+│   └── subagents_prompts.md              # Contratos JSON para sesión única o subagentes opcionales
+└── tests/
+    └── test_pipeline.py                  # Pruebas automatizadas (JSON, TTS offline y render E2E + QC)
 ```
-
----
-
-## 📊 Motor de Viral Score (0–95%)
-
-| Pilar | Peso | Qué evalúa |
-| :--- | :---: | :--- |
-| **1. Gancho 0–3 s (Scroll-Stop)** | 25% | Contraste visual + curiosidad o identificación en `< 1.5 s` |
-| **2. Originalidad / Baja Saturación** | 20% | Idea, caso real o giro fresco no quemado |
-| **3. Retención y Watch Time (>100%)** | 20% | Open-loop, cambios visuales cada 1.5–3 s, giro y bucle |
-| **4. Impulso de Saves y Shares** | 20% | Guardable o compartible |
-| **5. Claridad Instantánea (Sin Audio)** | 10% | Comprensible en 3 s solo con imagen + subtítulos |
-| **6. Comentarios Orgánicos** | 5% | Pregunta natural o debate en comentarios |
-
-- **85% – 95% 🔥 Ganadora** *(aprobada para producción)*
-- **75% – 84% ⚡ Prometedora** *(requiere pulir gancho o ritmo)*
-- **55% – 74% 🟡 Riesgo** *(rehacer enfoque)*
-- **< 55% 🔴 Descartada**
-
----
-
-## 📄 Licencia
-
-Distribuido bajo licencia **MIT**. Consulta [LICENSE](LICENSE) para más detalles.

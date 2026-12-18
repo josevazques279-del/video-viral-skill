@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "rubric_name": "Rúbrica de potencial creativo (heurística editorial, no predicción de viralidad)",
+  "creative_potential_score": 86,
+  "max_score": 95,
+  "breakdown": {
+    "hook_0_3s": 22,
+    "originality": 17,
+    "retention_pacing": 18,
+    "saves_shares_utility": 16,
+    "mute_clarity": 9,
+    "organic_comments": 4
+  },
+  "factual_audit": {
+    "all_claims_sourced": true,
+    "facts_separated_from_dramatization": true,
+    "no_reference_copying": true
+  },
+  "verdict": "APROBADO",
+  "critical_issues": [],
+  "actionable_fixes": []
+}

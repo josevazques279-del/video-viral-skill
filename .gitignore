@@ -8,4 +8,6 @@ __pycache__/
 *.wav
 .video-viral/
 pipeline/
+demo_out/
+demo_hd/
 node_modules/

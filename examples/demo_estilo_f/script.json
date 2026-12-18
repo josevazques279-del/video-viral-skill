@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "style": "F",
+  "title": "El gusano de 1988 que frenó a internet en horas",
+  "hooks_ab": [
+    "En 1988, un archivo de 99 líneas paralizó el diez por ciento de internet.",
+    "Un estudiante lanzó un experimento en 1988 y terminó creando el primer CERT."
+  ],
+  "selected_hook": "En 1988, un archivo de 99 líneas paralizó el diez por ciento de internet.",
+  "target_duration_sec": 18,
+  "verified_facts": [
+    {
+      "claim": "El gusano Morris se liberó el 2 de noviembre de 1988 desde el MIT y afectó a aproximadamente el 10% de las ~60,000 máquinas conectadas a internet en ese momento.",
+      "source_url": "https://www.fbi.gov/news/stories/morris-worm-30-years-since-first-major-attack-on-internet-110218",
+      "source_label": "FBI (2018)"
+    },
+    {
+      "claim": "El incidente impulsó la creación del CERT Coordination Center en Carnegie Mellon University en noviembre de 1988.",
+      "source_url": "https://www.sei.cmu.edu/about/divisions/cert/index.cfm",
+      "source_label": "CMU SEI / CERT"
+    }
+  ],
+  "dramatization_notes": [
+    "Las tarjetas visuales simplificadas (X roja y checklist) son recursos explicativos y no capturas reales de 1988."
+  ],
+  "scenes": [
+    {
+      "id": 1,
+      "narration": "En 1988, un error de cálculo paralizó el diez por ciento de internet.",
+      "prop_type": "red_x",
+      "card_title": "2 NOV 1988",
+      "card_subtitle": "~6,000 SERVIDORES CAÍDOS",
+      "highlight_words": ["1988", "paralizó"],
+      "source_label": "FBI (2018)"
+    },
+    {
+      "id": 2,
+      "narration": "El gusano Morris se replicaba tan rápido que saturó universidades y laboratorios.",
+      "prop_type": "card",
+      "card_title": "GUSANO MORRIS",
+      "card_subtitle": "REPLICACIÓN SIN FRENO",
+      "highlight_words": ["Morris", "saturó"],
+      "source_label": "FBI (2018)"
+    },
+    {
+      "id": 3,
+      "narration": "Como respuesta nació el primer equipo CERT para coordinar incidentes en la red.",
+      "prop_type": "checklist",
+      "card_title": "RESPUESTA HISTÓRICA",
+      "card_bullets": [
+        "Creación de CERT/CC (1988)",
+        "Primer caso bajo la CFAA",
+        "Protocolos de seguridad modernos"
+      ],
+      "highlight_words": ["CERT", "incidentes"],
+      "source_label": "CMU SEI / CERT"
+    }
+  ],
+  "cta": "¿Qué otro incidente histórico de ciberseguridad quieres que analicemos con fuentes?"
+}
